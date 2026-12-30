@@ -35,6 +35,8 @@ hmycelium peers
 hmycelium unlink tcp://192.0.2.7:9651
 ```
 
+`quic://192.0.2.7:9651` makes the same link over QUIC, which goes over UDP. **Take QUIC when the line loses packets**: a packet that is lost does not hold up those after it.
+
 One link is enough to reach everybody. Links that stay are not touched when you add or remove another.
 
 ## Settings
@@ -44,13 +46,13 @@ One link is enough to reach everybody. Links that stay are not touched when you 
 | Name | Value | At first |
 |---|---|---|
 | `on` | `on` or `off` | `on` |
-| `port` | the TCP port for links; `0`: the node takes a free one | `0` |
+| `port` | the port for links, the same number for TCP and for QUIC (UDP); `0`: the node takes a free one | `0` |
 | `discovery` | find nodes on the local network | `on` |
 | `interface` | name of the interface; `-`: none | none |
 | `net` | what goes over the interface; `-`: only your own `/64` | `400::/7` |
 | `topics` | topics of messages that are always open, with commas between | none |
 
-**Give a fixed port when others have to link to you**, and open it in your firewall: `hmycelium set port 9651`. A change of `port` or `discovery` takes all links down for a moment. The other settings do not.
+**Give a fixed port when others have to link to you**, and open it in your firewall, for TCP and UDP: `hmycelium set port 9651`. A change of `port` or `discovery` takes all links down for a moment. The other settings do not.
 
 ## Files
 

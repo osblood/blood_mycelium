@@ -38,6 +38,8 @@ pub shareable service Node {
     fn seed() -> Option<Vec<u8>>
     /// The port at which others can link to it; 0 when there is none.
     fn port() -> u16
+    /// The port for links over QUIC, 0 when there is none.
+    fn quic_port() -> u16
     /// Whose an address is. When that is not known yet it is asked for.
     fn owner(who: Address) -> Option<Key>
     fn peers() -> Vec<Peer>
@@ -79,10 +81,11 @@ pub layer Node.Live(state: std.sync.Mutex<State>, bells: Vec<std.sync.Semaphore>
         } } }
         false
     }
-    fn switch(s: Option<Settings>) -> str { let now = micros(); state.with { mut a => if s is .Some(x) { turn_on(mut a, x, now) } else { turn_off(mut a, now) }; ring_all(mut a, bells); a.trouble.clone() } }
+    fn switch(s: Option<Settings>) -> str { let now = micros(); state.with { mut a => if s is .Some(x) { turn_on(mut a, x, now) } else { turn_off(mut a, now) }; ring_all(mut a, bells); if a.trouble.is_empty() { a.quic_trouble.clone() } else { a.trouble.clone() } } }
     fn who() -> Option<Me> { state.with { mut a => if a.on { Option.Some(Me { key: a.m.id.key(), address: a.m.me, home: a.m.home }) } else { Option.None } } }
     fn seed() -> Option<Vec<u8>> { state.with { mut a => if a.on { Option.Some(a.c.p.seed.clone()) } else { Option.None } } }
     fn port() -> u16 { state.with { mut a => a.port } }
+    fn quic_port() -> u16 { state.with { mut a => a.quic_port } }
     fn owner(who: Address) -> Option<Key> { let now = micros(); state.with { mut a => let k = owner_of(a.m, who); if k is .None && a.on { let _ = route_to(mut a.m, who, now); done(mut a, now) }; k } }
     fn peers() -> Vec<Peer> { let now = micros(); state.with { mut a => peers_of(a, now) } }
     fn ways() -> Ways { let now = micros(); state.with { mut a => ways_of(a, now) } }

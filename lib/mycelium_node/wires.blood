@@ -30,6 +30,17 @@ pub shareable extern service Wires {
     priv fn ear(port: i32) -> i32 = "mycelium_ear"
     priv fn call(fd: i32, port: i32, bytes: [u8]) -> i32 = "mycelium_call"
     priv fn hear(fd: i32, mut out: [u8], mut from: [u8], mut scope: [u8]) -> i32 = "mycelium_hear"
+    // Links over QUIC: see quic.c.
+    priv fn quic_open(port: i32, seed: [u8], name: [u8]) -> i64 = "mycelium_quic_open"
+    priv fn quic_close(h: i64) = "mycelium_quic_close"
+    priv fn quic_fd(h: i64) -> i32 = "mycelium_quic_fd"
+    priv fn quic_port(h: i64) -> i32 = "mycelium_quic_port"
+    priv fn quic_dial(h: i64, to: [u8], port: i32, scope: u32) -> i64 = "mycelium_quic_dial"
+    priv fn quic_drop(h: i64, link: u64) = "mycelium_quic_drop"
+    priv fn quic_put(h: i64, link: u64, data: i32, frame: [u8]) -> i32 = "mycelium_quic_put"
+    priv fn quic_work(h: i64) = "mycelium_quic_work"
+    priv fn quic_take(h: i64, mut out: [u8]) -> i64 = "mycelium_quic_take"
+    priv fn quic_flush(h: i64) = "mycelium_quic_flush"
     // The TUN interface.
     priv fn tun_open(name: [u8]) -> i32 = "mycelium_tun_open"
     priv fn tun_set(name: [u8], address: [u8], net: [u8], bits: i32, mtu: i32) -> i32 = "mycelium_tun_set"

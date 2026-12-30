@@ -5,7 +5,8 @@ test "endpoints" {
     assert endpoint("tcp://1.2.3.4:9651") is .Some((h, p)) && h == "1.2.3.4" && p == 9651
     assert endpoint("tcp://[2a01:4f8::1]:9651") is .Some((h, _)) && h == "2a01:4f8::1"
     assert endpoint("tcp://node.example.org:1") is .Some((h, _)) && h == "node.example.org"
-    for bad in ["quic://1.2.3.4:1", "tcp://1.2.3.4", "tcp://:9", "tcp://a:0", "tcp://a:99999", "tcp://1::2:3"] { assert endpoint(bad) is .None }
+    assert endpoint("quic://[2a01:4f8::1]:9651") is .Some((q, _)) && q == "2a01:4f8::1"
+    for bad in ["udp://1.2.3.4:1", "quic://1.2.3.4", "tcp://1.2.3.4", "tcp://:9", "tcp://a:0", "tcp://a:99999", "tcp://1::2:3"] { assert endpoint(bad) is .None }
     let a = address_in("10.1.2.3") ?? Address {}
     assert is_four(a) && socket_text(a, 5) == "10.1.2.3:5"
 }
@@ -36,7 +37,7 @@ test "a change of peers or topics leaves the sockets and the interface as they a
         let _ = turn(mut a, [], 0, 2 * SEC)
         assert a.targets.len() == 1 && a.poll == poll && a.listener == listener && a.port == port && a.c.p.tun == ours
         // One of a kind that we do not know is left out, and stops nothing.
-        turn_on(mut a, plan_of(0, ["quic://127.0.0.1:9651", "tcp://127.0.0.1:2"], "test"), 3 * SEC)
+        turn_on(mut a, plan_of(0, ["tls://127.0.0.1:9651", "tcp://127.0.0.1:2"], "test"), 3 * SEC)
         assert a.targets.len() == 1 && a.targets.contains("tcp://127.0.0.1:2") && a.poll == poll && a.c.p.tun == ours
         // Another way of listening is a new start, and the interface still stays.
         let s = plan_of(0, [], "test")
@@ -55,5 +56,107 @@ test "a change of peers or topics leaves the sockets and the interface as they a
         assert a.c.p.tun == -1 && Wires.tun_write(machine, [1u8]) < 0
         Wires.shut(machine)
         dies(mut a)
+    }
+}
+
+/// Lets two nodes do what comes and what is due, for so many rounds of a few milliseconds, or until `b` has a letter on "t".
+priv fn run_two(mut a: State, mut b: State, mut now: i64, rounds: u64) -> Option<Arrived> needs { Wires } {
+    let room: Vec<u8> = Vec.filled(512, 0u8)
+    for _ in 0..rounds {
+        let n = Wires.wait(a.poll, mut room, 2)
+        let _ = turn(mut a, [std.bytes.load_u64_le(room, i * 8) for i in 0..std.num.max(n, 0).to_u64()], 0, now)
+        let n = Wires.wait(b.poll, mut room, 2)
+        let _ = turn(mut b, [std.bytes.load_u64_le(room, i * 8) for i in 0..std.num.max(n, 0).to_u64()], 0, now)
+        now += 20000
+        if take(mut b, "t", false, now) is .Got { letter } { return .Some(letter) }
+    }
+    .None
+}
+
+test "a link over QUIC: up, messages small and large, and gone" {
+    provide { Wires } {
+        let sip = std.crypto.SipKey.from_bytes([3u8; 16])
+        let now: i64 = SEC
+        let a = new_state(seeds(41), public_of(seeds(41)) ?? [], [1, 2, 3, 4, 5, 6, 7, 8], sip, now)
+        let b = new_state(seeds(42), public_of(seeds(42)) ?? [], [1, 2, 3, 4, 5, 6, 7, 9], sip, now)
+        turn_on(mut b, plan_of(0, [], ""), now)
+        assert b.quic_trouble == "" && b.quic_port == b.port
+        for host in ["127.0.0.1", "[::1]"] {
+            turn_on(mut a, plan_of(0, ["quic://$host:${b.quic_port}"], ""), now)
+            let tries: u64 = 0
+            while tries < 100 && (a.m.links.is_empty() || b.m.links.is_empty()) { let _ = run_two(mut a, mut b, mut now, 5); tries += 1 }
+            assert a.m.links.len() == 1 && b.m.links.len() == 1
+            let still: Vec<u64> = []
+            a.m.links.for_each() { peer, l => assert peer >= QUIC_LINKS && l.kind == .Static; still.push(l.still) }
+            assert still[0] == (if host == "[::1]" { 7u64 } else { 12 })
+            let _ = run_two(mut a, mut b, mut now, 200)
+            for size in [5u64, 1300, 200000, 3000000] {
+                let text: Vec<u8> = [(i * 7 % 251).to_u8() for i in 0..size]
+                assert post(mut a, b.m.me, "t", text, Terms { for_us: 60 * SEC }, 0, now) is .Some(_)
+                assert run_two(mut a, mut b, mut now, 4000) is .Some(letter) && letter.payload == text
+            }
+            // The other side says goodbye, so that this one knows it at once and not after fifteen seconds.
+            turn_on(mut a, plan_of(0, [], ""), now)
+            assert a.m.links.is_empty()
+            let _ = run_two(mut a, mut b, mut now, 20)
+            assert b.m.links.is_empty()
+        }
+        // Nobody is there: it is tried, and given up for a while.
+        turn_on(mut a, plan_of(0, ["quic://127.0.0.1:1"], ""), now)
+        let _ = run_two(mut a, mut b, mut now, 700)
+        assert a.m.links.is_empty() && a.targets.values_view().any() { t => t.tries > 0 }
+        dies(mut a)
+        dies(mut b)
+    }
+}
+
+/// How many links over QUIC came up in what came, and how many ended.
+priv fn count_ups(q: i64) -> (u64, u64) needs { Wires } {
+    let room: Vec<u8> = Vec.filled(65536, 0u8)
+    let (up, gone): (u64, u64) = (0, 0)
+    loop {
+        let n = Wires.quic_take(q, mut room).to_u64()
+        let at: u64 = 0
+        while at < n {
+            match std.bytes.load_u32_le(room, at + 8) { Q_UP => up += 1, Q_GONE => gone += 1, _ => {} }
+            at += 16 + std.bytes.load_u32_le(room, at + 12).to_u64()
+        }
+        if n == 0 { return (up, gone) }
+    }
+}
+
+test "many links over QUIC at once: the later ones show first where they are, and all come up" {
+    provide { Wires } {
+        let (a, b) = (Wires.quic_open(0, seeds(51), std.bytes.of_str("a")), Wires.quic_open(0, seeds(52), std.bytes.of_str("b")))
+        assert a > 0 && b > 0
+        let home = put_address(Address { lo: 0xffff7f000001 })
+        let links: Vec<u64> = []
+        for _ in 0u64..60 { let n = Wires.quic_dial(a, home, Wires.quic_port(b), 0); assert n > 0; links.push(n.to_u64()) }
+        let (ups, came, lost): (u64, u64, u64) = (0, 0, 0)
+        let poll = Wires.poll_new()
+        let _ = Wires.watch(poll, Wires.quic_fd(a), 1, 0)
+        let _ = Wires.watch(poll, Wires.quic_fd(b), 2, 0)
+        let room: Vec<u8> = Vec.filled(64, 0u8)
+        for turn in 0u64..3000 {
+            Wires.quic_flush(a)
+            Wires.quic_flush(b)
+            let _ = Wires.wait(poll, mut room, 10)
+            Wires.quic_work(a)
+            Wires.quic_work(b)
+            let (x, gone) = count_ups(a)
+            ups += x
+            lost += gone
+            // The other side hears of a link when something is said on it.
+            if x > 0 || turn % 20 == 0 { for l in links { let _ = Wires.quic_put(a, l, 0, [1u8, 2, 3]) } }
+            came += count_ups(b).0
+            if ups == 60 && came == 60 { break }
+        }
+        assert ups == 60 && came == 60 && lost == 0
+        for l in links { Wires.quic_drop(a, l) }
+        // An old number means nothing any more.
+        assert Wires.quic_put(a, links[0], 0, [1u8]) == -1
+        for fd in [poll] { Wires.shut(fd) }
+        Wires.quic_close(a)
+        Wires.quic_close(b)
     }
 }

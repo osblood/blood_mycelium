@@ -9,7 +9,7 @@ priv const ABOUT: str = "Joins machines in one encrypted network"
 priv const OWN: str = "
   status                    who this node is, and whether all goes well
   peers                     the links to other nodes
-  link tcp://HOST:PORT      link to a node, now and at each start
+  link tcp://HOST:PORT      link to a node, now and at each start; or quic://HOST:PORT
   unlink tcp://HOST:PORT    do not any more
   routes                    the known ways to other nodes
   traffic                   what was sent and came
@@ -111,7 +111,7 @@ priv fn live(server: rpcbin.Server, folder: str, first: network.Settings, key: V
         if !mycelium_node.Node.become(key) { fail broken("the secret key is no key") }
         let trouble = mycelium_node.Node.switch(plan(first)?)
         if !trouble.is_empty() { std.sys.Stdio.eprintln(trouble) }
-        if mycelium_node.Node.who() is .Some(me) { std.sys.Stdio.eprintln("node ${me.key.text()} at ${me.address.text()}, port ${mycelium_node.Node.port()}") }
+        if mycelium_node.Node.who() is .Some(me) { std.sys.Stdio.eprintln("node ${me.key.text()} at ${me.address.text()}, port ${mycelium_node.Node.port()}, over QUIC ${mycelium_node.Node.quic_port()}") }
         let i = mycelium_node.Node.interface()
         if !i.trouble.is_empty() { std.sys.Stdio.eprintln(i.trouble) }
         let code = provide { Desk.On(folder, now) } { run(server, owner_session(key), watch) }

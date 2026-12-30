@@ -782,7 +782,7 @@ html,body{-webkit-font-smoothing:antialiased}
 </tr>
 <tr>
 <td><strong>link</strong></td>
-<td>a TCP connection between two nodes</td>
+<td>a connection between two nodes, over TCP or QUIC</td>
 </tr>
 <tr>
 <td><strong>way</strong></td>
@@ -820,7 +820,7 @@ html,body{-webkit-font-smoothing:antialiased}
 </tr>
 <tr>
 <td>messages up to 16 MiB, answers, a new start</td>
-<td>QUIC, private networks, and more: see <a href="#page-11">What Differs</a></td>
+<td>private networks, and more: see <a href="#page-11">What Differs</a></td>
 </tr>
 <tr>
 <td>the interface on Linux</td>
@@ -851,6 +851,7 @@ nodes      12
 <pre><code class="language-bash"><span class="hl" style="--l:#323232;--d:#c0c5ce">hmycelium link tcp</span><span class="hl" style="--l:#323232;--d:#c0c5ce">:</span><span class="hl" style="--l:#323232;--d:#c0c5ce">//</span><span class="hl" style="--l:#0086b3;--d:#d08770">192.0.2.7</span><span class="hl" style="--l:#323232;--d:#c0c5ce">:</span><span class="hl" style="--l:#0086b3;--d:#d08770">9651</span>
 <span class="hl" style="--l:#323232;--d:#c0c5ce">hmycelium peers</span>
 <span class="hl" style="--l:#323232;--d:#c0c5ce">hmycelium unlink tcp</span><span class="hl" style="--l:#323232;--d:#c0c5ce">:</span><span class="hl" style="--l:#323232;--d:#c0c5ce">//</span><span class="hl" style="--l:#0086b3;--d:#d08770">192.0.2.7</span><span class="hl" style="--l:#323232;--d:#c0c5ce">:</span><span class="hl" style="--l:#0086b3;--d:#d08770">9651</span></code></pre>
+<p><code>quic://192.0.2.7:9651</code> makes the same link over QUIC, which goes over UDP. <strong>Take QUIC when the line loses packets</strong>: a packet that is lost does not hold up those after it.</p>
 <p>One link is enough to reach everybody. Links that stay are not touched when you add or remove another.</p>
 <h2 id="sec-5">Settings</h2>
 <p><code>hmycelium settings</code> shows them, <code>hmycelium set NAME VALUE</code> changes one, now and for each start.</p>
@@ -870,7 +871,7 @@ nodes      12
 </tr>
 <tr>
 <td><code>port</code></td>
-<td>the TCP port for links; <code>0</code>: the node takes a free one</td>
+<td>the port for links, the same number for TCP and for QUIC (UDP); <code>0</code>: the node takes a free one</td>
 <td><code>0</code></td>
 </tr>
 <tr>
@@ -895,7 +896,7 @@ nodes      12
 </tr>
 </tbody>
 </table></div>
-<p><strong>Give a fixed port when others have to link to you</strong>, and open it in your firewall: <code>hmycelium set port 9651</code>. A change of <code>port</code> or <code>discovery</code> takes all links down for a moment. The other settings do not.</p>
+<p><strong>Give a fixed port when others have to link to you</strong>, and open it in your firewall, for TCP and UDP: <code>hmycelium set port 9651</code>. A change of <code>port</code> or <code>discovery</code> takes all links down for a moment. The other settings do not.</p>
 <h2 id="sec-6">Files</h2>
 <p>They are in <code>~/hero/var/blood_mycelium/</code>, and only you can read the key.</p>
 <div class="mdbooklet-table-scroll"><table>
@@ -1180,13 +1181,13 @@ nodes      12
 <td><code>port</code></td>
 <td><code>u16</code></td>
 <td>no</td>
-<td>TCP port for links; 0 = the node takes one</td>
+<td>port for links, for TCP and for QUIC (UDP); 0 = the node takes one</td>
 </tr>
 <tr>
 <td><code>peers</code></td>
 <td><code>[str]</code></td>
 <td>no</td>
-<td>nodes to link to, such as tcp://1.2.3.4:9651; one of them is enough to reach all</td>
+<td>nodes to link to, such as tcp://1.2.3.4:9651 or quic://1.2.3.4:9651; one of them is enough to reach all</td>
 </tr>
 <tr>
 <td><code>discovery</code></td>
@@ -2019,6 +2020,10 @@ nodes      12
 <td>the sockets, settings, on and off</td>
 </tr>
 <tr>
+<td><code>quic.c</code>, <code>quic/</code></td>
+<td>links over QUIC, with the libraries ngtcp2 and picotls</td>
+</tr>
+<tr>
 <td><code>node.blood</code></td>
 <td>what a program uses</td>
 </tr>
@@ -2215,10 +2220,71 @@ nodes      12
 <li>We do not know why the Rust program needs so much processor time here. It may do better in other conditions.</li>
 </ul>
 <p><code>make performance</code> does it again, in 12 minutes. All rounds, with lowest and highest, go to <code>target/performance_*.json</code>.</p>
+<h2 id="sec-51">Over QUIC</h2>
+<p>The same boxes, with links over QUIC on 30 December 2026: median of three rounds. In &quot;Rust to Blood&quot; the Rust node sends. <code>python3 performance_test/run.py far 3 quic</code> measures it again.</p>
+<div class="mdbooklet-table-scroll"><table>
+<thead>
+<tr>
+<th></th>
+<th>Blood</th>
+<th>Rust</th>
+<th>Blood to Rust</th>
+<th>Rust to Blood</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>near: TCP, one stream, Mbit/s</td>
+<td>2,033</td>
+<td>273</td>
+<td>277</td>
+<td>252</td>
+</tr>
+<tr>
+<td>near: 64 bytes there and back, µs</td>
+<td>43</td>
+<td>201</td>
+<td>124</td>
+<td>121</td>
+</tr>
+<tr>
+<td>near: packets of 64 bytes that arrive, each second</td>
+<td>463,000</td>
+<td>64,800</td>
+<td>72,300</td>
+<td>64,800</td>
+</tr>
+<tr>
+<td>far, 20 ms and 0.1% lost: TCP, one stream, Mbit/s</td>
+<td>369</td>
+<td>103</td>
+<td>281</td>
+<td>80</td>
+</tr>
+<tr>
+<td>far: eight streams, Mbit/s</td>
+<td>465</td>
+<td>37</td>
+<td>278</td>
+<td>50</td>
+</tr>
+<tr>
+<td>processor time for a GB, near, sending node, s</td>
+<td>3.5</td>
+<td>37</td>
+<td>3.9</td>
+<td>46</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>On a line that loses packets the sender decides.</strong> The Rust program slows down at each packet that is lost. This one measures how much the line can take (BBR), and goes on.</li>
+<li>A node that is killed and starts again is linked again after about two seconds: it tells the others that it does not know them any more.</li>
+</ul>
 
 </section>
 <section class="doc-page" id="page-11" data-title="What Differs">
-<h1 id="sec-51">What Differs</h1>
+<h1 id="sec-52">What Differs</h1>
 <p><strong>This is the smaller Mycelium: links, ways, the interface and messages.</strong> The Rust program, <code>my_network</code>, does more.</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -2261,7 +2327,7 @@ nodes      12
 </tr>
 <tr>
 <td>links over QUIC</td>
-<td>no; planned</td>
+<td>yes</td>
 <td>yes</td>
 </tr>
 <tr>
@@ -2283,13 +2349,13 @@ nodes      12
 </table></div>
 <p>A node in Blood and one in Rust can be neighbours, pass on packets for each other, and be the two ends.</p>
 <p><strong>The protocol keeps its own names.</strong> The word <code>mycelium</code> in the packet that nodes call each other with, and the ports 9650 and 9651, are part of it.</p>
-<h2 id="sec-52">With blood_router</h2>
+<h2 id="sec-53">With blood_router</h2>
 <p>blood_router has a node inside too: the same library, <code>lib/mycelium_node</code>. So the code exists once, and what is made better here comes to the router with its next build. It uses the messages, and no interface.</p>
 <p>It is a node of its own, with its own key: a machine with both programs has two addresses.</p>
 
 </section>
 <section class="doc-page" id="page-12" data-title="Security">
-<h1 id="sec-53">Security</h1>
+<h1 id="sec-54">Security</h1>
 <p><strong>What you send is sealed from end to end, and an address proves who sent it.</strong> But this program is new, and nobody outside has reviewed it. Do not trust your life to it yet.</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -2335,7 +2401,7 @@ nodes      12
 
 </section>
 <section class="doc-page" id="page-13" data-title="When It Fails">
-<h1 id="sec-54">When It Fails</h1>
+<h1 id="sec-55">When It Fails</h1>
 <p><strong><code>hmycelium status</code> says what is wrong, in words. Start there.</strong> The log is at <code>hmycelium --logs</code>.</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -2379,7 +2445,7 @@ nodes      12
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-55">Tests</h2>
+<h2 id="sec-56">Tests</h2>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -2406,7 +2472,7 @@ nodes      12
 
 </section>
 <section class="doc-page" id="page-14" data-title="Licence">
-<h1 id="sec-56">Licence</h1>
+<h1 id="sec-57">Licence</h1>
 <p><strong>blood_mycelium is free software under the Apache License 2.0.</strong> You may use, change and share it, also in a product, when you keep the notices. Copyright 2026 Incubaid NV, Belgium.</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -2492,11 +2558,12 @@ nodes      12
 </nav>
 <nav class="page-toc" id="toc-10"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-49">What it says</a>
 <a class="toc-link toc-l2" href="#sec-50">How it was measured</a>
+<a class="toc-link toc-l2" href="#sec-51">Over QUIC</a>
 </nav>
-<nav class="page-toc" id="toc-11"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-52">With blood_router</a>
+<nav class="page-toc" id="toc-11"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-53">With blood_router</a>
 </nav>
 <nav class="page-toc" id="toc-12"></nav>
-<nav class="page-toc" id="toc-13"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-55">Tests</a>
+<nav class="page-toc" id="toc-13"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-56">Tests</a>
 </nav>
 <nav class="page-toc" id="toc-14"></nav>
 

@@ -29,6 +29,7 @@ provide { mycelium_node.Node.Live(state, mycelium_node.new_bells()) } {
 | `letters.blood` | messages |
 | `packets.blood` | sealing, and the packets of the interface |
 | `links.blood` | the sockets, settings, on and off |
+| `quic.c`, `quic/` | links over QUIC, with the libraries ngtcp2 and picotls |
 | `node.blood` | what a program uses |
 | `look.blood` | the state as plain values |
 | `count.blood` | the counting |

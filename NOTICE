@@ -5,7 +5,9 @@ Written by Incubaid NV, Belgium, and first published in December 2026.
 Licensed under the Apache License, Version 2.0: see LICENSE.
 
 The program hmycelium contains parts of Blood (standard library), Copyright (c) 2026 Anomaly, under the MIT License, and uses
-the OpenSSL library of the system, under the Apache License 2.0. It speaks the protocol of Mycelium of ThreeFold
+the OpenSSL library of the system, under the Apache License 2.0. Links over QUIC use ngtcp2, Copyright (c) 2016 ngtcp2
+contributors, and picotls, Copyright (c) 2016 DeNA Co., Ltd., Kazuho Oku and others, both under the MIT License: their texts
+stand in lib/mycelium_node/quic. It speaks the protocol of Mycelium of ThreeFold
 (https://github.com/threefoldtech/mycelium, Apache License 2.0), after which it was written.
 
 Source: https://forge.ourworld.tf/blood_code/blood_mycelium

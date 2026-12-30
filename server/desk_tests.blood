@@ -13,7 +13,7 @@ test "settings become those of the node, or are refused with a reason" {
     assert plan(s)? is .Some(p) && p.tun is .Some(t) && t.net is .None
     for bad in ["10.0.0.0/8", "::/0", "400::"] { let x = s.clone(); x.net = bad.clone(); assert is_refused(x) }
     for bad in ["a/b", "sixteen_letters_", "a b", "é"] { let x = s.clone(); x.interface = bad.clone(); assert is_refused(x) }
-    for bad in ["1.2.3.4:9651", "quic://1.2.3.4:9651", ""] { let x = s.clone(); x.peers = [bad.clone()]; assert is_refused(x) }
+    for bad in ["1.2.3.4:9651", "udp://1.2.3.4:9651", ""] { let x = s.clone(); x.peers = [bad.clone()]; assert is_refused(x) }
     let x = s.clone()
     x.topics = [""]
     assert is_refused(x)

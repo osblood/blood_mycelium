@@ -114,6 +114,31 @@ wait $nobody || true
 grep -qi 'unreachable\|No route' "$HERE/../target/nobody" || fail "no error for a node that is not there: $(cat "$HERE/../target/nobody")"
 ok "the machine is told that nobody knows a node"
 
+# Over QUIC: the same link, a new start of the other node, and a bad line with strangers on it.
+over_quic() { node a routes | grep "${KEY[b]}" | grep -q "^\*.*quic://127.0.0.1:$1"; }
+node a link "quic://127.0.0.1:${PORT[b]}"; node a unlink "tcp://127.0.0.1:${PORT[b]}"
+until_ok 20 over_quic "${PORT[b]}" || fail "no link over QUIC"
+until_ok 5 pings a b 3 || fail "nothing comes over QUIC"
+pings b a 3 -s 1352 > /dev/null || fail "large packets do not come over QUIC"
+node a ping "${KEY[b]}" 16777216 > /dev/null || fail "16 MiB do not come back over QUIC"
+node a link "quic://127.0.0.1:${PORT[c]}"
+until_ok 20 node a ping "${KEY[c]}" 64 || fail "no link over QUIC to c"
+kill -9 "$(pgrep -f "^$BIN --server" | while read -r p; do grep -qz "TEST_NAME=${NAME[c]}\$" "/proc/$p/environ" 2> /dev/null && echo "$p"; done)"; begun=$(date +%s%N)
+until_ok 12 node c --health || fail "c does not come back"
+until_ok 12 node a ping "${KEY[c]}" 64 || fail "the link over QUIC does not come back after a new start"
+ok "over QUIC, and back $((($(date +%s%N) - begun) / 1000000)) ms after the other node was killed"
+node a unlink "quic://127.0.0.1:${PORT[c]}"
+python3 -I "$HERE/bad_line.py" 19654 "${PORT[b]}" 20 > "$HERE/../target/bad_line" & line=$!
+node a link "quic://127.0.0.1:19654"; node a unlink "quic://127.0.0.1:${PORT[b]}"
+until_ok 15 over_quic 19654 || fail "no link over a bad line"
+for size in 64 100000 3000000; do node a ping "${KEY[b]}" $size > /dev/null || fail "$size bytes do not come back over a bad line"; done
+wait $line
+until_ok 5 node b --health || fail "it does not live through a bad line"
+ok "over a bad line: $(cat "$HERE/../target/bad_line")"
+node a link "tcp://127.0.0.1:${PORT[b]}"; node a unlink "quic://127.0.0.1:19654"
+# The bad line is gone without a word, so b finds that out after 15 seconds.
+sleep 16; until_ok 20 node b ping "${KEY[a]}" 64 || fail "no way after the bad line"
+
 echo "speed, linked directly:"
 ready() { node a routes | grep "${KEY[b]}" | grep -q "^\*.*:${PORT[b]}"; }
 until_ok 20 ready || fail "no direct way again"

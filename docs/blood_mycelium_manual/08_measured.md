@@ -45,3 +45,19 @@ On 30 December 2026, with an AMD Ryzen 7 7700 (8 cores), and `mycelium_server` 0
 - We do not know why the Rust program needs so much processor time here. It may do better in other conditions.
 
 `make performance` does it again, in 12 minutes. All rounds, with lowest and highest, go to `target/performance_*.json`.
+
+## Over QUIC
+
+The same boxes, with links over QUIC on 30 December 2026: median of three rounds. In "Rust to Blood" the Rust node sends. `python3 performance_test/run.py far 3 quic` measures it again.
+
+| | Blood | Rust | Blood to Rust | Rust to Blood |
+|---|---|---|---|---|
+| near: TCP, one stream, Mbit/s | 2,033 | 273 | 277 | 252 |
+| near: 64 bytes there and back, µs | 43 | 201 | 124 | 121 |
+| near: packets of 64 bytes that arrive, each second | 463,000 | 64,800 | 72,300 | 64,800 |
+| far, 20 ms and 0.1% lost: TCP, one stream, Mbit/s | 369 | 103 | 281 | 80 |
+| far: eight streams, Mbit/s | 465 | 37 | 278 | 50 |
+| processor time for a GB, near, sending node, s | 3.5 | 37 | 3.9 | 46 |
+
+- **On a line that loses packets the sender decides.** The Rust program slows down at each packet that is lost. This one measures how much the line can take (BBR), and goes on.
+- A node that is killed and starts again is linked again after about two seconds: it tells the others that it does not know them any more.

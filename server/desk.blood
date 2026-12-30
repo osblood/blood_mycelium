@@ -16,7 +16,7 @@ pub fn first_settings() -> network.Settings { network.Settings { on: true, port:
 
 /// The settings as the node takes them, or what is wrong with them.
 pub fn plan(s: network.Settings) -> Option<mycelium_node.Settings> fails { rpcbin.Fault } {
-    for p in s.peers { if mycelium_node.endpoint(p) is .None { fail wrong("peers: `$p` is not like tcp://1.2.3.4:9651") } }
+    for p in s.peers { if mycelium_node.endpoint(p) is .None { fail wrong("peers: `$p` is not like tcp://1.2.3.4:9651 or quic://1.2.3.4:9651") } }
     for t in s.topics { if t.is_empty() || t.len() > 255 { fail wrong("topics: a topic has 1 to 255 bytes") } }
     let net: Option<mycelium_node.Subnet> = .None
     if !s.net.is_empty() { net = mycelium_node.subnet_in(s.net); if net is .None { fail wrong("net: `${s.net}` is not a net in 400::/7, such as 400::/7 itself") } }

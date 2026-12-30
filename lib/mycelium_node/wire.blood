@@ -190,6 +190,11 @@ priv fn read_tlv(kind: u8, b: [u8]) -> Option<Tlv> {
     }
 }
 
+/// How long the frame is that this node wrote at `at`, and whether it is a packet with data.
+pub fn frame_size(b: [u8], at: u64) -> (u64, bool) {
+    if b[at + 1] == 0 { (HEAD + 36 + (std.bytes.load_u32_be(b, at + 4) >> 8 & 0xffff).to_u64(), true) } else { (HEAD + 4 + std.bytes.load_u16_be(b, at + 6).to_u64(), false) }
+}
+
 /// The frame that begins at `at`.
 pub fn read_frame(b: [u8], at: u64) -> Frame {
     let left = b.len - at

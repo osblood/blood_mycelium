@@ -4,7 +4,67 @@ Package {
     // AES-256-GCM and X25519 are those of OpenSSL 3. On macOS its headers and library stand in openssl/: see the manual.
     ffi: Ffi {
         symbols: ["mycelium_*"]
-        common: Link { c_sources: ["wires.c", "tun.c"], libs: ["crypto"] }
+        // Links over QUIC: ngtcp2 and picotls, as they are at home. See quic/README.md.
+        common: Link {
+            c_sources: [
+                "wires.c", "tun.c",
+                "quic.c",
+                "quic/ngtcp2/crypto/crypto_picotls.c",
+                "quic/ngtcp2/crypto/shared.c",
+                "quic/ngtcp2/lib/ngtcp2_acktr.c",
+                "quic/ngtcp2/lib/ngtcp2_addr.c",
+                "quic/ngtcp2/lib/ngtcp2_balloc.c",
+                "quic/ngtcp2/lib/ngtcp2_bbr.c",
+                "quic/ngtcp2/lib/ngtcp2_buf.c",
+                "quic/ngtcp2/lib/ngtcp2_callbacks.c",
+                "quic/ngtcp2/lib/ngtcp2_cc.c",
+                "quic/ngtcp2/lib/ngtcp2_cid.c",
+                "quic/ngtcp2/lib/ngtcp2_conn.c",
+                "quic/ngtcp2/lib/ngtcp2_conn_info.c",
+                "quic/ngtcp2/lib/ngtcp2_conv.c",
+                "quic/ngtcp2/lib/ngtcp2_crypto.c",
+                "quic/ngtcp2/lib/ngtcp2_dcidtr.c",
+                "quic/ngtcp2/lib/ngtcp2_err.c",
+                "quic/ngtcp2/lib/ngtcp2_fmt.c",
+                "quic/ngtcp2/lib/ngtcp2_frame_chain.c",
+                "quic/ngtcp2/lib/ngtcp2_gaptr.c",
+                "quic/ngtcp2/lib/ngtcp2_idtr.c",
+                "quic/ngtcp2/lib/ngtcp2_ksl.c",
+                "quic/ngtcp2/lib/ngtcp2_log.c",
+                "quic/ngtcp2/lib/ngtcp2_map.c",
+                "quic/ngtcp2/lib/ngtcp2_mem.c",
+                "quic/ngtcp2/lib/ngtcp2_objalloc.c",
+                "quic/ngtcp2/lib/ngtcp2_opl.c",
+                "quic/ngtcp2/lib/ngtcp2_path.c",
+                "quic/ngtcp2/lib/ngtcp2_pcg.c",
+                "quic/ngtcp2/lib/ngtcp2_pkt.c",
+                "quic/ngtcp2/lib/ngtcp2_pmtud.c",
+                "quic/ngtcp2/lib/ngtcp2_ppe.c",
+                "quic/ngtcp2/lib/ngtcp2_pq.c",
+                "quic/ngtcp2/lib/ngtcp2_pv.c",
+                "quic/ngtcp2/lib/ngtcp2_qlog.c",
+                "quic/ngtcp2/lib/ngtcp2_range.c",
+                "quic/ngtcp2/lib/ngtcp2_ratelim.c",
+                "quic/ngtcp2/lib/ngtcp2_ringbuf.c",
+                "quic/ngtcp2/lib/ngtcp2_rob.c",
+                "quic/ngtcp2/lib/ngtcp2_rst.c",
+                "quic/ngtcp2/lib/ngtcp2_rtb.c",
+                "quic/ngtcp2/lib/ngtcp2_settings.c",
+                "quic/ngtcp2/lib/ngtcp2_str.c",
+                "quic/ngtcp2/lib/ngtcp2_strm.c",
+                "quic/ngtcp2/lib/ngtcp2_transport_params.c",
+                "quic/ngtcp2/lib/ngtcp2_unreachable.c",
+                "quic/ngtcp2/lib/ngtcp2_vec.c",
+                "quic/ngtcp2/lib/ngtcp2_version.c",
+                "quic/ngtcp2/lib/ngtcp2_wf.c",
+                "quic/picotls/lib/hpke.c",
+                "quic/picotls/lib/openssl.c",
+                "quic/picotls/lib/picotls.c",
+            ]
+            include_dirs: ["quic/ngtcp2/include", "quic/ngtcp2/lib", "quic/ngtcp2/crypto", "quic/picotls/include"]
+            c_flags: ["-DHAVE_ARPA_INET_H", "-DHAVE_NETINET_IN_H", "-DHAVE_UNISTD_H"]
+            libs: ["crypto"]
+        }
         macos: Link { include_dirs: ["openssl/include"], lib_dirs: ["openssl/lib"] }
     }
 }

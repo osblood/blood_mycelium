@@ -3,8 +3,8 @@
 # What the node is told to do. It is kept, and used at each start
 Settings = {
   on:        bool   # false = no links, no interface
-  port:      u16    # TCP port for links; 0 = the node takes one
-  peers:     [str]  # nodes to link to, such as tcp://1.2.3.4:9651; one of them is enough to reach all
+  port:      u16    # port for links, for TCP and for QUIC (UDP); 0 = the node takes one
+  peers:     [str]  # nodes to link to, such as tcp://1.2.3.4:9651 or quic://1.2.3.4:9651; one of them is enough to reach all
   discovery: bool   # finds nodes on the own network by itself
   interface: str    # name of the TUN interface; "" = none: then there are only messages
   net:       str    # which addresses go over the interface, such as 400::/7; "" = only the own /64

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""How fast two nodes are together: run.py [near|wide|far] [ROUNDS]. It writes target/performance_WHAT.json and shows a table.
+"""How fast two nodes are together: run.py [near|wide|far] [ROUNDS] [quic]. It writes target/performance_WHAT.json and shows a table.
 
 Each node runs in a box of its own (Podman of this user, no way out), with an interface. Four setups, in turns, there and
 back, so that what else runs on this machine hits all of them:
   blood  two nodes of blood_mycelium        rust  two nodes of mycelium_server
   mixed  blood_mycelium sends to a Rust one  bare  the same two boxes, without any node between
+With `quic` the links are over QUIC and not TCP, and there is a fifth one: in `mixed` the Rust node dials, in `back` ours does.
 Node, other node, sender and receiver each have a processor core of their own. With `wide` each node has three. With `far` the
 network between the boxes takes 20 ms there and back, and loses one packet of a thousand each way.
 The boxes are kept for the next time, and only stopped. First: make release. The Rust program is taken from ~/hero/bin."""
@@ -15,6 +16,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 target = os.path.join(here, "..", "target")
 NAME = "test_blood_mycelium_perf"
 WHAT, ROUNDS = sys.argv[1] if len(sys.argv) > 1 else "near", int(sys.argv[2]) if len(sys.argv) > 2 else 3
+QUIC = sys.argv[3:] == ["quic"]
 if WHAT not in ("near", "wide", "far"): sys.exit(__doc__)
 alone = open(os.path.join(target, "performance.lock"), "w")
 try: fcntl.flock(alone, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -24,6 +26,7 @@ IMAGE = "localhost/test_communicator_box:1"
 CORES = ["1-3,9-11", "4-6,12-14", "7,15", "0,8"] if WHAT == "wide" else ["1,9", "2,10", "3,11", "4,12"]
 KIND = {"b1": "blood", "b2": "blood", "r1": "rust", "r2": "rust", "m1": "blood", "m2": "rust"}
 PAIRS = {"blood": ("b1", "b2"), "rust": ("r1", "r2"), "mixed": ("m1", "m2"), "bare": ("b1", "b2")}
+if QUIC: KIND |= {"n1": "rust", "n2": "blood"}; PAIRS["back"] = ("n1", "n2")
 
 def podman(*a, check=True): return sp.run(["podman", *a], check=check, text=True, capture_output=True).stdout.strip()
 def box(w): return f"{NAME}_{w}"
@@ -45,12 +48,12 @@ def prepare():
     at = {w: podman("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}}{{end}}", box(w)).split() for w in KIND}
     for a, b in {PAIRS[p] for p in PAIRS}:
         for w, other, cores in ((a, None, CORES[0]), (b, a, CORES[1])):
-            peer = f"tcp://{at[other][0]}:9651" if other else ""
+            peer = f"{'quic' if QUIC else 'tcp'}://{at[other][0]}:9651" if other else ""
             if KIND[w] == "blood":
                 s = json.dumps({"on": True, "port": 9651, "peers": [peer] if peer else [], "discovery": False, "interface": "myc", "net": "400::/7", "topics": []})
                 later(w, f"mkdir -p /root/hero/var/blood_mycelium; echo '{s}' > /root/hero/var/blood_mycelium/settings.json; echo $$ > /run/node; exec taskset -c {cores} /opt/t/hmycelium --server > /run/log 2>&1")
             else:
-                later(w, f"mkdir -p /root/state; echo $$ > /run/node; exec taskset -c {cores} /opt/t/mycelium_server --tun myc --state-dir /root/state {'--peer ' + peer if peer else ''} > /run/log 2>&1")
+                later(w, f"mkdir -p /root/state; rm -f /root/state/peers.toml; echo 'peer_discovery_mode = \"disabled\"' > /root/state/config.toml; echo $$ > /run/node; exec taskset -c {cores} /opt/t/mycelium_server --tun myc --state-dir /root/state {'--peer ' + peer if peer else ''} > /run/log 2>&1")
         later(b, f"exec taskset -c {CORES[3]} /opt/t/flow serve")
     # After a start of the box its network is new, so there is no delay from the last time.
     if WHAT == "far":
@@ -113,12 +116,17 @@ try:
             if sp.run(["podman", "exec", "--user", "root", box(PAIRS[p][0]), "timeout", "1", "/opt/t/flow", "turns", to[p], "0.05"], capture_output=True).returncode == 0: break
             time.sleep(0.2)
         else: sys.exit(f"{p}: no way to {to[p]}")
+    # The links have to be what they are said to be: no other kind may carry the packets.
+    for p in PAIRS:
+        a, b = PAIRS[p]
+        n = inside(a, "bash", "-c", "ss -Htn state established '( sport = :9651 or dport = :9651 )' | wc -l").strip()
+        if (n == "0") != QUIC: sys.exit(f"{p}: {n} links over TCP")
     got = {p: [] for p in PAIRS}
     for r in range(ROUNDS):
         for p in list(PAIRS) if r % 2 == 0 else reversed(PAIRS): got[p].append(measure(p, to[p]))
 finally:
     podman("stop", "-t", "1", *[box(w) for w in KIND], check=False)
-json.dump({"rounds": ROUNDS, "load": os.getloadavg(), "at": time.strftime("%Y-%m-%d %H:%M"), "got": got}, open(f"{target}/performance{'_wide' if WHAT == "wide" else ''}.json", "w"), indent=1)
+json.dump({"rounds": ROUNDS, "load": os.getloadavg(), "at": time.strftime("%Y-%m-%d %H:%M"), "got": got}, open(f"{target}/performance{'_wide' if WHAT == "wide" else ''}{'_quic' if QUIC else ''}.json", "w"), indent=1)
 num = lambda x: f"{x:,.0f}" if x >= 100 else f"{x:.3g}"
 print(f"Median of {ROUNDS} rounds, lowest and highest in brackets. Load of the machine: {os.getloadavg()[0]:.0f}\n")
 print("| | " + " | ".join(PAIRS) + " |\n|---|" + "---|" * len(PAIRS))

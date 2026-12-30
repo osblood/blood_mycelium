@@ -1,10 +1,12 @@
-/// The node as it runs: its links to other nodes over TCP, who it dials and who comes, the calls on the own network by which
+/// The node as it runs: its links to other nodes over TCP and QUIC, who it dials and who comes, the calls on the own network by which
 /// nodes find each other, and the TUN interface. One thread does all that comes; who sends does it at once, on its own thread.
 namespace mycelium_node
 
 /// How a node is to run. Port 0: one that is free, which then has to be kept. A `fixed` port is what somebody asked for:
 /// without that, another is taken when it is not free for long.
 pub struct Settings { pub port: u16 = 0, pub peers: Vec<str> = [], pub discovery: bool = false, pub fixed: bool = false, pub calls: u16 = CALLS_PORT,
+    /// The port for links over QUIC, 0: the same number as the other one, or one that is free when somebody has that. `.None`: there are no such links, and a peer with `quic://` is not dialled.
+    pub quic: Option<u16> = .Some(0),
     /// Topics that are open from the first moment: a message on one of them may come before anybody asks for it.
     pub topics: Vec<str> = [],
     pub tun: Option<Tun> = .None,
@@ -24,6 +26,14 @@ priv const RING: u64 = 1
 priv const LISTEN: u64 = 2
 priv const EAR: u64 = 3
 priv const TUN: u64 = 4
+priv const QUIC: u64 = 5
+/// The numbers of links over QUIC begin here: quic.c gives them out.
+priv const QUIC_LINKS: u64 = 1152921504606846976
+// What comes from quic.c is one of these.
+priv const Q_UP: u32 = 1
+priv const Q_STREAM: u32 = 2
+priv const Q_DATAGRAM: u32 = 3
+priv const Q_GONE: u32 = 4
 /// So many packets are taken from the interface before the links get their turn.
 priv const TUN_READS: u64 = 256
 priv const TUN_AGAIN: i64 = 3 * SEC
@@ -49,7 +59,7 @@ pub const SOCKET_BELL: u64 = 1000000
 
 /// A node that is dialled for as long as it stands here.
 pub struct Target {
-    pub host: str, pub port: u16, pub kind: Kind = .Static, pub at: Option<Address> = .None, pub scope: u32 = 0, pub named: i64 = 0,
+    pub host: str, pub port: u16, pub quic: bool = false, pub kind: Kind = .Static, pub at: Option<Address> = .None, pub scope: u32 = 0, pub named: i64 = 0,
     pub next: i64 = 0, pub tries: u64 = 0, pub wins: u64 = 0,
     /// The number of its link, or of the socket that is being connected.
     pub peer: u64 = 0, pub fd: i32 = -1, pub key: Option<Key> = .None, pub up: bool = false, pub since: i64 = 0, pub found: i64 = 0, pub tx: u64 = 0, pub rx: u64 = 0,
@@ -58,6 +68,8 @@ pub struct Target {
 pub struct State {
     pub on: bool = false, pub settings: Settings = Settings {}, pub m: Mesh, pub c: Letters,
     pub poll: i32 = -1, pub bell: i32 = -1, pub listener: i32 = -1, pub ear: i32 = -1, pub port: u16 = 0,
+    /// The links over QUIC, their port, and what is wrong with it.
+    pub quic: i64 = 0, pub quic_port: u16 = 0, pub quic_trouble: str = "", pub quic_next: i64 = 0,
     pub targets: Map<str, Target> = Map.new(), pub more: Vec<u64> = [], pub buf: Vec<u8> = Vec.filled(READ_BYTES, 0u8),
     pub free: Vec<u64>, pub asked: Map<u64, Address> = Map.new(), pub sitting: Map<str, Vec<u64>> = Map.new(),
     /// Until when its thread sleeps, when nothing wakes it.
@@ -74,10 +86,11 @@ pub fn new_state(seed: Vec<u8>, public: Vec<u8>, run: Vec<u8>, sip: std.crypto.S
     State { m: move m, c: new_letters(seed, sip, now), free: [i for i in 0..BELLS] }
 }
 
-/// `tcp://host:port`: the host and the port.
+pub fn is_quic(text: str) -> bool { text.starts_with("quic://") }
+/// `tcp://host:port` or `quic://host:port`: the host and the port.
 pub fn endpoint(text: str) -> Option<(str, u16)> {
-    if !text.starts_with("tcp://") { return .None }
-    let rest = text["tcp://".len()..text.len()].clone()
+    let from = if text.starts_with("tcp://") { "tcp://".len() } else if is_quic(text) { "quic://".len() } else { return .None }
+    let rest = text[from..text.len()].clone()
     let at = rest.len()
     while at > 0 && rest.byte(at - 1) != ':' { at -= 1 }
     if at < 2 { return .None }
@@ -112,7 +125,7 @@ priv fn same_tun(x: Option<Tun>, y: Option<Tun>) -> bool { if x is .Some(a) { if
 priv fn add_targets(mut a: State, now: i64) {
     for p in a.settings.peers.clone() {
         if a.targets.contains(p) { let _ = a.targets.modify(p) { mut t => t.kind = .Static }; continue }
-        if endpoint(p) is .Some((host, port)) { let at = address_in(host); let _ = a.targets.insert(p.clone(), Target { host, port, at, found: now }) }
+        if endpoint(p) is .Some((host, port)) { let at = address_in(host); let _ = a.targets.insert(p.clone(), Target { host, port, quic: is_quic(p), at, found: now }) }
     }
 }
 priv fn open_topics(mut a: State, now: i64) { a.c.always = a.settings.topics.clone(); for t in a.c.always.clone() { let _ = a.c.topics.insert(t.clone(), now) } }
@@ -120,18 +133,18 @@ priv fn open_topics(mut a: State, now: i64) { a.c.always = a.settings.topics.clo
 /// On with these settings. When it is on already, what stays the same is not touched: neither the links to other peers, nor
 /// the interface, which programs have connections over.
 pub fn turn_on(mut a: State, s: Settings, now: i64) needs { Wires } {
-    let stays = a.on && a.settings.port == s.port && a.settings.fixed == s.fixed && a.settings.calls == s.calls && a.settings.discovery == s.discovery
+    let stays = a.on && a.settings.port == s.port && a.settings.fixed == s.fixed && a.settings.calls == s.calls && a.settings.discovery == s.discovery && a.settings.quic == s.quic
     let tun: i32 = -1
     if same_tun(a.settings.tun, s.tun) { if !stays { tun = a.c.p.tun; a.c.p.tun = -1 } } else { close_tun(mut a); a.tun_trouble = ""; a.tun_next = 0 }
     let said = a.tun_trouble.clone()
     if !stays { turn_off(mut a, now) }
-    a.settings = Settings { port: s.port, peers: s.peers.clone(), discovery: s.discovery, fixed: s.fixed, calls: s.calls, topics: s.topics.clone(), tun: if s.tun is .Some(t) { .Some(Tun { name: t.name.clone(), net: t.net }) } else { .None } }
+    a.settings = Settings { port: s.port, peers: s.peers.clone(), discovery: s.discovery, fixed: s.fixed, calls: s.calls, quic: s.quic, topics: s.topics.clone(), tun: if s.tun is .Some(t) { .Some(Tun { name: t.name.clone(), net: t.net }) } else { .None } }
     if stays {
         let old = [name.clone() for (name, t) in a.targets.entries() if t.kind == .Static && !s.peers.contains(name)]
         for name in old {
             let .Some(t) = a.targets.remove(name) else { continue }
             // One that is up is closed with its link, and only there.
-            if t.up { drop_link(mut a, t.peer, now) } else if t.fd >= 0 { Wires.shut(t.fd) }
+            if t.up { drop_link(mut a, t.peer, now) } else if t.peer != 0 { close_link(a, t.peer, t.fd) }
         }
     } else {
         a.on = true
@@ -143,11 +156,13 @@ pub fn turn_on(mut a: State, s: Settings, now: i64) needs { Wires } {
         a.ticked = 0
         a.called = 0
         a.tun_next = 0
+        a.quic_next = 0
         if tun >= 0 { a.c.p.tun = tun; a.tun_trouble = said; let _ = Wires.watch(a.poll, tun, TUN, 0) }
     }
     open_topics(mut a, now)
     add_targets(mut a, now)
     open_door(mut a, now)
+    open_quic(mut a, now)
     open_tun(mut a, now)
     // Its thread looks at once whom to dial.
     a.ticked = 0
@@ -207,13 +222,31 @@ priv fn open_door(mut a: State, now: i64) needs { Wires } {
     let _ = Wires.watch(a.poll, fd, LISTEN, 0)
 }
 
+/// Opens the port for links over QUIC. One that somebody asked for is waited for a while, as the other one.
+priv fn open_quic(mut a: State, now: i64) needs { Wires } {
+    let .Some(port) = a.settings.quic else { return () }
+    if a.quic != 0 || a.port == 0 || now < a.quic_next { return () }
+    a.quic_next = now + SEC
+    let name = std.bytes.of_str(a.m.id.key().text())
+    let wanted = if port == 0 { a.port } else if a.settings.fixed || now - a.began < PORT_WAIT { port } else { 0 }
+    let h = Wires.quic_open(wanted.to_i32(), a.c.p.seed, name)
+    if h <= 0 && h > -4096 && port == 0 { h = Wires.quic_open(0, a.c.p.seed, name) }
+    if h <= 0 && h > -4096 { a.quic_trouble = "port $wanted cannot be opened for QUIC: error ${-h}"; return () }
+    a.quic_trouble = ""
+    a.quic = h
+    a.quic_port = Wires.quic_port(h).to_u16()
+    let _ = Wires.watch(a.poll, Wires.quic_fd(h), QUIC, 0)
+}
+
 pub fn turn_off(mut a: State, now: i64) needs { Wires } {
     if !a.on { return () }
     a.on = false
     // What stands there goes, as far as it can.
     flush(mut a)
     let all = a.m.links.keys()
-    a.m.links.for_each() { _, l => Wires.shut(l.fd) }
+    a.m.links.for_each() { _, l => if l.fd >= 0 { Wires.shut(l.fd) } }
+    if a.quic != 0 { Wires.quic_close(a.quic); a.quic = 0; a.quic_port = 0 }
+    a.quic_trouble = ""
     links_down(mut a.m, all, now)
     // One that is up is a link, and closed already: the number of its socket may be that of another by now.
     for t in a.targets.values_view() { if t.fd >= 0 && !t.up { Wires.shut(t.fd) } }
@@ -233,13 +266,15 @@ pub fn turn_off(mut a: State, now: i64) needs { Wires } {
 // Links.
 
 priv fn add_link(mut a: State, peer: u64, name: str, kind: Kind, fd: i32, at: Address, now: i64) {
-    // The engine says that a link over IPv4 costs a little more, and one of `::ffff:` is such a one.
-    link_up(mut a.m, peer, Link { name: name.clone(), kind, fd, still: if is_four(at) { 15 } else { 10 } }, now)
+    // The engine says that a link over IPv4 costs a little more, and one of `::ffff:` is such a one; and one over QUIC a little less.
+    let still: u64 = if peer >= QUIC_LINKS { if is_four(at) { 12 } else { 7 } } else if is_four(at) { 15 } else { 10 }
+    link_up(mut a.m, peer, Link { name: name.clone(), kind, fd, still }, now)
 }
+priv fn close_link(a: State, peer: u64, fd: i32) needs { Wires } { if peer >= QUIC_LINKS { if a.quic != 0 { Wires.quic_drop(a.quic, peer) } } else if fd >= 0 { Wires.shut(fd) } }
 
 priv fn drop_link(mut a: State, peer: u64, now: i64) needs { Wires } {
     let (fd, tx, rx): (i32, u64, u64) = if a.m.links.get_view(peer) is .Some(l) { (l.fd, l.sent, l.got) } else { return () }
-    Wires.shut(fd)
+    close_link(a, peer, fd)
     links_down(mut a.m, [peer], now)
     a.targets.for_each_mut() { _, mut t => if t.peer == peer { t.peer = 0; t.fd = -1; t.up = false; t.tries = 0; t.next = now + SOON; t.tx += tx; t.rx += rx } }
 }
@@ -279,10 +314,23 @@ priv fn read_link(mut a: State, peer: u64, now: i64) needs { Wires } {
     if !good { drop_link(mut a, peer, now) } else if turns == READS { a.more.push(peer) }
 }
 
+/// The frames that wait for a link over QUIC: each by itself, since one with data goes apart from the others when it fits.
+priv fn hand_over_frames(quic: i64, peer: u64, mut l: Link) needs { Wires } {
+    let out = l.out.view_of()
+    while l.gone < out.len {
+        let (size, data) = frame_size(out, l.gone)
+        if Wires.quic_put(quic, peer, if data { 1 } else { 0 }, out[l.gone..l.gone + size]) != 1 { break }
+        l.gone += size
+        l.sent += size
+    }
+}
+
 /// Gives each link as much as it takes. The rest goes when the socket says that there is room.
 priv fn flush(mut a: State) needs { Wires } {
-    a.m.links.for_each_mut() { _, mut l =>
-        while l.gone < l.out.len() {
+    let quic = a.quic
+    a.m.links.for_each_mut() { peer, mut l =>
+        if peer >= QUIC_LINKS { hand_over_frames(quic, peer, mut l) }
+        while peer < QUIC_LINKS && l.gone < l.out.len() {
             let n = Wires.send(l.fd, l.out.view_of()[l.gone..l.out.len()])
             // A link that broke is found when it is read.
             if n <= 0 { break }
@@ -291,7 +339,75 @@ priv fn flush(mut a: State) needs { Wires } {
         }
         if l.gone == l.out.len() { l.out.clear(); l.gone = 0 } else if l.gone > 1048576 { l.out.consume(l.gone); l.gone = 0 }
     }
+    if quic != 0 { Wires.quic_flush(quic) }
 }
+
+/// What came over QUIC, and links that came up or ended there.
+priv fn read_quic(mut a: State, now: i64) needs { Wires } {
+    if a.quic == 0 { return () }
+    Wires.quic_work(a.quic)
+    let buf = std.mem.take(mut a.buf)
+    while a.quic != 0 {
+        let n = Wires.quic_take(a.quic, mut buf.items.slice_mut(0, buf.len()))
+        if n <= 0 { break }
+        let all = buf.view_of()[0..n.to_u64()]
+        let at: u64 = 0
+        while at < all.len {
+            let (peer, kind, size) = (std.bytes.load_u64_le(all, at), std.bytes.load_u32_le(all, at + 8), std.bytes.load_u32_le(all, at + 12).to_u64())
+            let b = all[at + 16..at + 16 + size]
+            at += 16 + size
+            match kind {
+                Q_UP => quic_up(mut a, peer, address_at(b, 0), std.bytes.load_u16_be(b, 16), b[18] == 1, now),
+                Q_STREAM => read_stream(mut a, peer, b, now),
+                Q_DATAGRAM => { if a.m.links.contains(peer) { let _ = a.m.links.modify(peer) { mut l => l.got += size }; let _ = read_all(mut a, peer, b, now) } }
+                Q_GONE => quic_gone(mut a, peer, now),
+                _ => {},
+            }
+        }
+    }
+    a.buf = move buf
+}
+priv fn quic_up(mut a: State, peer: u64, at: Address, port: u16, inbound: bool, now: i64) needs { Wires } {
+    if !inbound { if !quic_dialled(mut a, peer, now) { close_link(a, peer, -1) }; return () }
+    if inbound_links(a) >= MOST_INBOUND { close_link(a, peer, -1) } else { add_link(mut a, peer, socket_text(at, port), .Inbound, -1, at, now) }
+}
+priv fn quic_dialled(mut a: State, peer: u64, now: i64) -> bool {
+    let hit: Option<(str, Address, Kind)> = .None
+    a.targets.for_each_mut() { name, mut t => if t.peer == peer && !t.up { is_there(mut t, now); hit = .Some((name.clone(), t.at ?? Address {}, t.kind)) } }
+    let .Some((name, at, kind)) = hit else { return false }
+    add_link(mut a, peer, name, kind, -1, at, now)
+    true
+}
+priv fn quic_gone(mut a: State, peer: u64, now: i64) needs { Wires } {
+    if a.m.links.contains(peer) { drop_link(mut a, peer, now) } else { a.targets.for_each_mut() { _, mut t => if t.peer == peer { failed(mut t, now) } } }
+}
+
+/// Does all frames of `b`. Gives where it stopped: what is left there is a part of one; `.None`: this is no node.
+priv fn read_all(mut a: State, peer: u64, b: [u8], now: i64) -> Option<u64> needs { Wires } {
+    let at: u64 = 0
+    loop {
+        match read_frame(b, at) {
+            .Data { size, src, dst, hops, from, to } => { at += size; on_data(mut a.m, mut a.c, src, dst, hops, b[from..to], now) }
+            .Control { size, tlv } => { at += size; on_tlv(mut a.m, peer, tlv, now) }
+            .Skip { size } => at += size,
+            .Part => return .Some(at),
+            .Broken => return .None,
+        }
+    }
+}
+priv fn read_stream(mut a: State, peer: u64, b: [u8], now: i64) needs { Wires } {
+    let have: Option<Vec<u8>> = .None
+    let _ = a.m.links.modify(peer) { mut l => l.got += b.len; have = .Some(std.mem.take(mut l.rest)) }
+    let .Some(old) = have else { return () }
+    let whole = move old
+    let rest: Option<Vec<u8>> = .None
+    if whole.is_empty() { if read_all(mut a, peer, b, now) is .Some(at) { rest = .Some(b[at..b.len].to_vec()) } } else {
+        whole.append_move(b.to_vec())
+        if read_all(mut a, peer, whole, now) is .Some(at) { rest = .Some(whole[at..whole.len()].to_vec()) }
+    }
+    if rest is .Some(r) { let _ = a.m.links.modify(peer) { mut l => l.rest = r.clone() } } else { drop_link(mut a, peer, now) }
+}
+priv fn inbound_links(a: State) -> u64 { let n: u64 = 0; a.m.links.for_each() { _, l => if l.kind == .Inbound { n += 1 } }; n }
 
 priv fn let_in(mut a: State, now: i64) needs { Wires } {
     let from: Vec<u8> = Vec.filled(16, 0u8)
@@ -299,9 +415,7 @@ priv fn let_in(mut a: State, now: i64) needs { Wires } {
     loop {
         let fd = Wires.accept(a.listener, mut from, mut port)
         if fd < 0 { break }
-        let n: u64 = 0
-        a.m.links.for_each() { _, l => if l.kind == .Inbound { n += 1 } }
-        if n >= MOST_INBOUND { Wires.shut(fd); continue }
+        if inbound_links(a) >= MOST_INBOUND { Wires.shut(fd); continue }
         let at = address_at(from, 0)
         let peer = next_link(mut a.m)
         if Wires.watch(a.poll, fd, peer, 1) != 0 { Wires.shut(fd); continue }
@@ -321,8 +435,14 @@ priv fn dial_all(mut a: State, now: i64) needs { Wires } {
             if is_next_to(a, k) { continue }
             let _ = seek(mut a.m, Subnet.of(address_of(k), 64), now)
         } }
-        if t.peer != 0 && !t.up && now - t.next > DIAL_FOR { Wires.shut(t.fd); failed(mut t, now) }
-        if t.peer == 0 && now >= t.next {
+        if t.peer != 0 && !t.up && now - t.next > DIAL_FOR { close_link(a, t.peer, t.fd); failed(mut t, now) }
+        if t.peer == 0 && now >= t.next && t.quic {
+            if t.at is .Some(at) { if a.quic != 0 {
+                let link = Wires.quic_dial(a.quic, put_address(at), t.port.to_i32(), t.scope)
+                t.next = now
+                if link < 0 { failed(mut t, now) } else { t.peer = link.to_u64() }
+            } }
+        } else if t.peer == 0 && now >= t.next {
             if t.at is .Some(at) {
                 let b = std.bytes.Bytes.with_capacity(16)
                 at.put(mut b)
@@ -340,6 +460,8 @@ priv fn dial_all(mut a: State, now: i64) needs { Wires } {
     }
 }
 
+priv fn is_there(mut t: Target, now: i64) { t.up = true; t.tries = 0; t.wins += 1; t.since = now }
+
 /// The socket of one that is dialled says something. `false`: it is none of those.
 priv fn dialled(mut a: State, peer: u64, now: i64) -> bool needs { Wires } {
     let hit: Option<str> = .None
@@ -348,10 +470,7 @@ priv fn dialled(mut a: State, peer: u64, now: i64) -> bool needs { Wires } {
     let up: Option<(Address, i32, Kind)> = .None
     let _ = a.targets.modify(name) { mut t =>
         if Wires.dialed(t.fd) != 0 { Wires.shut(t.fd); failed(mut t, now) } else {
-            t.up = true
-            t.tries = 0
-            t.wins += 1
-            t.since = now
+            is_there(mut t, now)
             up = .Some((t.at ?? Address {}, t.fd, t.kind))
         }
     }
@@ -419,6 +538,7 @@ pub fn turn(mut a: State, events: Vec<u64>, wall: i64, now: i64) -> i64 needs { 
             LISTEN => let_in(mut a, now),
             EAR => hear_calls(mut a, now),
             TUN => read_tun(mut a, now),
+            QUIC => read_quic(mut a, now),
             _ => if !dialled(mut a, e, now) { read_link(mut a, e, now) },
         }
     }
@@ -426,6 +546,7 @@ pub fn turn(mut a: State, events: Vec<u64>, wall: i64, now: i64) -> i64 needs { 
     if now - a.ticked >= SEC {
         a.ticked = now
         open_door(mut a, now)
+        open_quic(mut a, now)
         open_tun(mut a, now)
         tick(mut a.m, now)
         for p in std.mem.take(mut a.m.dead) { drop_link(mut a, p, now) }

@@ -11,7 +11,7 @@ It is a small node for the network of Mycelium, written in Blood. It speaks the 
 | **node** | this program on one machine |
 | **key** | 32 bytes, written as 64 hex digits: the name of a node. Its other half, the secret key, stays on the machine |
 | **address** | an IPv6 address that begins with `4` or `5` (`400::/7`), calculated from the key |
-| **link** | a TCP connection between two nodes |
+| **link** | a connection between two nodes, over TCP or QUIC |
 | **way** | over which link a packet goes to reach a node |
 | **interface** | a network card made of software (TUN): with it every program can use the network |
 
@@ -29,5 +29,5 @@ It is new. This is what was seen to work, on 30 December 2026:
 |---|---|
 | nodes of root and of a user on one machine, with interfaces, over a third node too | two machines in different places, under load, for days |
 | together with the Rust node, both ways over the interface | nobody has reviewed the cryptography or the C code |
-| messages up to 16 MiB, answers, a new start | QUIC, private networks, and more: see [What Differs](09_what_differs.md) |
+| messages up to 16 MiB, answers, a new start | private networks, and more: see [What Differs](09_what_differs.md) |
 | the interface on Linux | macOS: made for messages only, and not tried |

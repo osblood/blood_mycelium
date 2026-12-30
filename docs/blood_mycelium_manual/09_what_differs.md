@@ -10,7 +10,7 @@
 | the interface on Linux | yes | yes |
 | messages with topics and answers | yes | yes |
 | macOS | messages only, not tried | yes |
-| links over QUIC | no; planned | yes |
+| links over QUIC | yes | yes |
 | private networks | no | yes |
 | proxies, names, gateway for web pages | no | yes |
 | screens, metrics, speed test between nodes | no | yes |
