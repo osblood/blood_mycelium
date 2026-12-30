@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="A program on machine A sends to machine B; the node of machine C passes the sealed packet on without reading it">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="430" fill="#0a0a0a"/>
+<rect x="20" y="20" width="92" height="24" fill="#ff4258"/><text x="28" y="37" font-size="14" fill="#0a0a0a" font-weight="600">MACHINE A</text>
+<rect x="20" y="60" width="250" height="76" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/><text x="34" y="86" font-size="15" fill="#f4f1ee" font-weight="600">A program</text><text x="34" y="109" font-size="13" fill="#c9c3bc">ssh, a browser, a database</text>
+<line x1="145" y1="136" x2="145" y2="186" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<text x="157" y="166" font-size="13" fill="#c9c3bc" text-anchor="start">over the interface</text>
+<rect x="20" y="190" width="250" height="76" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/><text x="34" y="216" font-size="15" fill="#f4f1ee" font-weight="600">Node A</text><text x="34" y="239" font-size="13" fill="#c9c3bc">seals it for B</text>
+<rect x="355" y="20" width="194" height="24" fill="#ff4258"/><text x="363" y="37" font-size="14" fill="#0a0a0a" font-weight="600">MACHINE C, ON THE WAY</text>
+<rect x="355" y="190" width="250" height="96" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/><text x="369" y="216" font-size="15" fill="#f4f1ee" font-weight="600">Node C</text><text x="369" y="239" font-size="13" fill="#c9c3bc">reads: from A, to B</text><text x="369" y="259" font-size="13" fill="#c9c3bc">cannot open what is in it</text>
+<rect x="690" y="20" width="92" height="24" fill="#ff4258"/><text x="698" y="37" font-size="14" fill="#0a0a0a" font-weight="600">MACHINE B</text>
+<rect x="690" y="60" width="250" height="76" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/><text x="704" y="86" font-size="15" fill="#f4f1ee" font-weight="600">A program</text><text x="704" y="109" font-size="13" fill="#c9c3bc">sees who sent it: A</text>
+<line x1="815" y1="186" x2="815" y2="140" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="690" y="190" width="250" height="76" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/><text x="704" y="216" font-size="15" fill="#f4f1ee" font-weight="600">Node B</text><text x="704" y="239" font-size="13" fill="#c9c3bc">opens it, checks the sender</text>
+<line x1="270" y1="228" x2="351" y2="228" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<line x1="605" y1="228" x2="686" y2="228" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<text x="310" y="218" font-size="13" fill="#ff4258" text-anchor="middle">sealed</text>
+<text x="645" y="218" font-size="13" fill="#ff4258" text-anchor="middle">sealed</text>
+<rect x="20" y="330" width="920" height="76" rx="6" fill="#131110" stroke="#3a3431" stroke-width="1.5"/>
+<rect x="34" y="344" width="330" height="48" fill="#2a2624"/>
+<rect x="368" y="344" width="558" height="48" fill="#ff4258"/>
+<text x="48" y="373" font-size="13" fill="#f4f1ee" text-anchor="start">open: from, to, nodes still allowed</text>
+<text x="382" y="373" font-size="13" fill="#0a0a0a" font-weight="600">sealed with the secret that only A and B have: the packet</text>
+<text x="20" y="320" font-size="13" fill="#c9c3bc" text-anchor="start">One packet on a link</text>
+</svg>

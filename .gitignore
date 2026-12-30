@@ -5,3 +5,4 @@ server/stamp.blood
 /lib/*
 !/lib/mycelium_node/
 /lib/mycelium_node/openssl/
+__pycache__/
