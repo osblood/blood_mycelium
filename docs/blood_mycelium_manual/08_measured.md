@@ -1,3 +1,47 @@
 # Measured
 
-The numbers are being measured. The test is `make performance`: two nodes of this program, two of the Rust one, one of each, and the same two boxes without any node between.
+**On one machine a node carries about 900 Mbit/s of TCP over the interface, for 4 seconds of processor time per GB.** The Rust program was measured beside it, in the same minutes.
+
+| Near: one core for each node | blood | Rust | blood to Rust | no node between |
+|---|---|---|---|---|
+| TCP, one stream, Mbit/s | 896 | 158 | 168 | 54,537 |
+| TCP, eight streams, Mbit/s | 904 | 131 | 257 | 86,634 |
+| packets of 64 bytes that arrive, each second | 264,651 | 35,617 | 60,333 | 180,838 |
+| 64 bytes there and back, µs | 77 | 269 | 107 | 18 |
+| the slowest 1% of those, µs | 1,532 | 3,112 | 290 | 38 |
+| 64 bytes there and back while TCP runs, µs | 3,967 | 74,649 | 61,916 | 21 |
+| processor time for a GB, sending node, s | 3.9 | 56.5 | 4.3 | |
+| processor time for a GB, receiving node, s | 3.8 | 53.9 | 48.3 | |
+
+| Far: 20 ms there and back, 1 packet of 1000 lost each way | blood | Rust | blood to Rust | no node between |
+|---|---|---|---|---|
+| TCP, one stream, Mbit/s | 214 | 172 | 221 | 761 |
+| TCP, eight streams, Mbit/s | 271 | 174 | 244 | 6,041 |
+| 64 bytes there and back, ms | 20.2 | 20.8 | 20.4 | 20.1 |
+| the same while TCP runs, ms | 22 | 74 | 109 | 20 |
+| the slowest 1% of those, ms | **246** | 98 | 143 | 39 |
+
+| Messages, between two blood nodes | Near | Far |
+|---|---|---|
+| 64 bytes there and back | 0.27 ms | 20.3 ms |
+| 16 MiB there and back, Mbit/s, both ways counted | 1,513 | 430 |
+
+## What it says
+
+- **Three cores for each node make it little faster**: 949 Mbit/s with one stream, 1,503 with eight. One task does the work. The Rust program had 224 and 229.
+- **Over a distance the link sets the limit, not the program.** All packets between two nodes go through one TCP link. When that loses a packet, all that comes after it waits. That also makes the slowest 1% slow, and there the Rust program did better.
+- **Memory**: 12 MB when only packets went through, 87 MB after some messages of 16 MiB. The Rust program had 29 MB, but got no such messages.
+- **The program** is 2 MB, and uses OpenSSL of the system. The Rust one is 41 MB with all it does more.
+
+## How it was measured
+
+On 30 December 2026, with an AMD Ryzen 7 7700 (8 cores), and `mycelium_server` 0.7.10. Six containers on one network, each node with an interface. The setups take turns, three rounds. Each number is the median.
+
+**Read it with care:**
+
+- Other work ran on the machine: load 21 and 12 on 16 threads. About half an hour before, with less load, the near test gave 1,868 Mbit/s for blood (before a change that keeps less memory) and 150 for Rust. The test between root and a user, without cores of their own, gives up to 2,100 for blood. Between runs the numbers differ by a factor of two; the order did not change.
+- Sender and receiver are on one machine. With real network cards it was not measured.
+- Without a node, packets of 64 bytes are limited by the program that receives them. So "no node between" is no upper limit there.
+- We do not know why the Rust program needs so much processor time here. It may do better in other conditions.
+
+`make performance` does it again, in 12 minutes. All rounds, with lowest and highest, go to `target/performance_*.json`.

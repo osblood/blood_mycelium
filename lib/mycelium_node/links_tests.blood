@@ -35,7 +35,8 @@ test "a change of peers or topics leaves the sockets and the interface as they a
         turn_on(mut a, plan_of(0, ["tcp://127.0.0.1:1"], "test"), 2 * SEC)
         let _ = turn(mut a, [], 0, 2 * SEC)
         assert a.targets.len() == 1 && a.poll == poll && a.listener == listener && a.port == port && a.c.p.tun == ours
-        turn_on(mut a, plan_of(0, ["tcp://127.0.0.1:2"], "test"), 3 * SEC)
+        // One of a kind that we do not know is left out, and stops nothing.
+        turn_on(mut a, plan_of(0, ["quic://127.0.0.1:9651", "tcp://127.0.0.1:2"], "test"), 3 * SEC)
         assert a.targets.len() == 1 && a.targets.contains("tcp://127.0.0.1:2") && a.poll == poll && a.c.p.tun == ours
         // Another way of listening is a new start, and the interface still stays.
         let s = plan_of(0, [], "test")

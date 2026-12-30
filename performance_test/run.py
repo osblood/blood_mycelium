@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""How fast two nodes are together: run.py [ROUNDS] [wide]. It writes target/performance[_wide].json and shows a table.
+"""How fast two nodes are together: run.py [near|wide|far] [ROUNDS]. It writes target/performance_WHAT.json and shows a table.
 
 Each node runs in a box of its own (Podman of this user, no way out), with an interface. Four setups, in turns, there and
 back, so that what else runs on this machine hits all of them:
   blood  two nodes of blood_mycelium        rust  two nodes of mycelium_server
   mixed  blood_mycelium sends to a Rust one  bare  the same two boxes, without any node between
-Node, other node, sender and receiver each have a processor core of their own; with `wide` each node has three. The boxes are kept for the next time, and only
-stopped. First: make release. The Rust program is taken from ~/hero/bin."""
+Node, other node, sender and receiver each have a processor core of their own. With `wide` each node has three. With `far` the
+network between the boxes takes 20 ms there and back, and loses one packet of a thousand each way.
+The boxes are kept for the next time, and only stopped. First: make release. The Rust program is taken from ~/hero/bin."""
+import fcntl
 import json, os, shutil, statistics as st, subprocess as sp, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 target = os.path.join(here, "..", "target")
-NAME, ROUNDS = "test_blood_mycelium_perf", int(sys.argv[1]) if len(sys.argv) > 1 else 3
+NAME = "test_blood_mycelium_perf"
+WHAT, ROUNDS = sys.argv[1] if len(sys.argv) > 1 else "near", int(sys.argv[2]) if len(sys.argv) > 2 else 3
+if WHAT not in ("near", "wide", "far"): sys.exit(__doc__)
+alone = open(os.path.join(target, "performance.lock"), "w")
+try: fcntl.flock(alone, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError: sys.exit("it runs already")
 IMAGE = "localhost/test_communicator_box:1"
 # Both threads of a core (of 8): node 1, node 2, sender, receiver.
-WIDE = "wide" in sys.argv
-CORES = ["1-3,9-11", "4-6,12-14", "7,15", "0,8"] if WIDE else ["1,9", "2,10", "3,11", "4,12"]
+CORES = ["1-3,9-11", "4-6,12-14", "7,15", "0,8"] if WHAT == "wide" else ["1,9", "2,10", "3,11", "4,12"]
 KIND = {"b1": "blood", "b2": "blood", "r1": "rust", "r2": "rust", "m1": "blood", "m2": "rust"}
 PAIRS = {"blood": ("b1", "b2"), "rust": ("r1", "r2"), "mixed": ("m1", "m2"), "bare": ("b1", "b2")}
 
@@ -25,6 +31,8 @@ def inside(w, *a, check=True): return podman("exec", "--user", "root", "--env", 
 def later(w, script): podman("exec", "-d", "--user", "root", "--env", "HOME=/root", box(w), "bash", "-c", script)
 
 def prepare():
+    # Those of a run that was broken off may still be on, and hold the programs.
+    sp.run(["podman", "stop", "-i", "-t", "1", *[box(w) for w in KIND]], capture_output=True)
     shutil.copy(os.path.expanduser("~/hero/bin/mycelium_server"), target)
     sp.run(["cc", "-O2", "-pthread", f"{here}/flow.c", "-o", f"{target}/flow"], check=True)
     if NAME not in podman("network", "ls", "--format", "{{.Name}}").split(): podman("network", "create", "--internal", "--ipv6", NAME)
@@ -44,6 +52,9 @@ def prepare():
             else:
                 later(w, f"mkdir -p /root/state; echo $$ > /run/node; exec taskset -c {cores} /opt/t/mycelium_server --tun myc --state-dir /root/state {'--peer ' + peer if peer else ''} > /run/log 2>&1")
         later(b, f"exec taskset -c {CORES[3]} /opt/t/flow serve")
+    # After a start of the box its network is new, so there is no delay from the last time.
+    if WHAT == "far":
+        for w in KIND: inside(w, "tc", "qdisc", "add", "dev", "eth0", "root", "netem", "delay", "10ms", "loss", "0.1%", "limit", "100000")
     ip = {}
     for w in KIND:
         for _ in range(100):
@@ -59,28 +70,38 @@ def used(w):  # seconds of processor time, and MB of memory
 
 def flow(w, *a): return [float(x) for x in inside(w, "taskset", "-c", CORES[2], "/opt/t/flow", *map(str, a)).split()]
 
+def bulk(p, to, secs, streams):
+    """Mbit/s, and the processor time of both nodes for a GB."""
+    a, b = PAIRS[p]
+    before = [used(w)[0] for w in (a, b)]
+    rate = flow(a, "bulk", to, secs, streams)[0]
+    return rate, [(used(w)[0] - x) / (rate * secs / 8000) for w, x in zip((a, b), before)]
+
+def talk(p):
+    """Messages, by the command line inside the box: only blood_mycelium has this one."""
+    a, b = PAIRS[p]
+    key = next(l.split()[1] for l in inside(b, "/opt/t/hmycelium", "status", check=False).splitlines() if l.startswith("key"))
+    took = lambda size: float(inside(a, "/opt/t/hmycelium", "ping", key, str(size)).split()[-2])
+    return st.median(took(64) for _ in range(5)) * 1000, 2 * 16777216 * 8 / 1000 / min(took(16777216) for _ in range(2))
+
 def measure(p, to):
     a, b = PAIRS[p]
-    out = {}
-    before = [used(w)[0] for w in (a, b)] if p != "bare" else [0, 0]
-    since = time.monotonic()
-    out["tcp"] = flow(a, "bulk", to, 2, 1)[0]
-    secs = time.monotonic() - since
-    if p != "bare":
-        gb = out["tcp"] * 2 / 8 / 1000
-        for i, w in enumerate((a, b)): out[("cpu_out", "cpu_in")[i]] = (used(w)[0] - before[i]) / gb
-    out["tcp8"] = flow(a, "bulk", to, 2, 8)[0]
-    n, out["p50"], out["p90"], out["p99"], _ = flow(a, "turns", to, 1)
-    load = sp.Popen(["podman", "exec", "--user", "root", box(a), "taskset", "-c", CORES[2], "/opt/t/flow", "bulk", to, "2.5", "1"], stdout=sp.DEVNULL)
+    out, far = {}, WHAT == "far"
+    out["tcp"], cpu = bulk(p, to, 4 if far else 2, 1)
+    if p != "bare": out["cpu_out"], out["cpu_in"] = cpu
+    out["tcp8"], _ = bulk(p, to, 3 if far else 2, 8)
+    _, out["p50"], _, out["p99"], _ = flow(a, "turns", to, 1)
+    load = sp.Popen(["podman", "exec", "--user", "root", box(a), "taskset", "-c", CORES[2], "/opt/t/flow", "bulk", to, "2.2", "1"], stdout=sp.DEVNULL)
     time.sleep(0.5)
-    _, out["busy50"], _, out["busy99"], _ = flow(a, "turns", to, 1.2)
+    _, out["busy50"], _, out["busy99"], _ = flow(a, "turns", to, 1)
     load.wait()
-    out["sent"], out["packets"] = flow(a, "small", to, 1, 64)
+    if not far: out["sent"], out["packets"] = flow(a, "small", to, 1, 64)
+    if p == "blood": out["ask"], out["large"] = talk(p)
     if p != "bare": out["mem"] = max(used(w)[1] for w in (a, b))
     return out
 
 ROWS = [("tcp", "TCP, one stream", "Mbit/s"), ("tcp8", "TCP, eight streams", "Mbit/s"), ("packets", "UDP of 64 bytes, received", "packets/s"), ("sent", "the same, sent", "packets/s"), ("p50", "64 bytes there and back, median", "µs"),
-        ("p99", "the same, 99%", "µs"), ("busy50", "while TCP runs, median", "µs"), ("busy99", "the same, 99%", "µs"), ("cpu_out", "processor time per GB, sending node", "s"),
+        ("p99", "the same, 99%", "µs"), ("busy50", "while TCP runs, median", "µs"), ("busy99", "the same, 99%", "µs"), ("ask", "message of 64 bytes, there and back", "µs"), ("large", "messages of 16 MiB, both ways together", "Mbit/s"), ("cpu_out", "processor time per GB, sending node", "s"),
         ("cpu_in", "processor time per GB, receiving node", "s"), ("mem", "memory of a node, afterwards", "MB")]
 
 at, ip = prepare()
@@ -97,11 +118,12 @@ try:
         for p in list(PAIRS) if r % 2 == 0 else reversed(PAIRS): got[p].append(measure(p, to[p]))
 finally:
     podman("stop", "-t", "1", *[box(w) for w in KIND], check=False)
-json.dump({"rounds": ROUNDS, "load": os.getloadavg(), "at": time.strftime("%Y-%m-%d %H:%M"), "got": got}, open(f"{target}/performance{'_wide' if WIDE else ''}.json", "w"), indent=1)
+json.dump({"rounds": ROUNDS, "load": os.getloadavg(), "at": time.strftime("%Y-%m-%d %H:%M"), "got": got}, open(f"{target}/performance{'_wide' if WHAT == "wide" else ''}.json", "w"), indent=1)
 num = lambda x: f"{x:,.0f}" if x >= 100 else f"{x:.3g}"
 print(f"Median of {ROUNDS} rounds, lowest and highest in brackets. Load of the machine: {os.getloadavg()[0]:.0f}\n")
 print("| | " + " | ".join(PAIRS) + " |\n|---|" + "---|" * len(PAIRS))
 for key, name, unit in ROWS:
+    if not any(key in x for p in PAIRS for x in got[p]): continue
     cells = []
     for p in PAIRS:
         v = sorted(x[key] for x in got[p] if key in x)

@@ -140,7 +140,7 @@ pub fn main() -> u8 {
         let about = about(provide { Inside } { carried() })
         // First the standard commands: none of them makes a file.
         if command_line.standard(about, args) is .Some(code) { return code }
-        if args == ["--server"] { return provide { std.sys.Signals.Live, mycelium_node.Wires } { serve(about) } }
+        if args == ["--server"] { provide { Allocator } { keep_little() }; return provide { std.sys.Signals.Live, mycelium_node.Wires } { serve(about) } }
         if !args.is_empty() && args[0] == "interface" { return provide { mycelium_node.Wires } { interface(about.name, args) } }
         call(about.name, args)
     }
