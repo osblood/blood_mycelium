@@ -1,5 +1,5 @@
 /// Tests of packets.blood: three nodes in a row in memory, a - b - c, where a and c have an interface.
-namespace lanes
+namespace mycelium_node
 
 priv struct Row { priv m: Vec<Mesh>, priv c: Vec<Letters>, priv machines: Vec<i32> = [] }
 

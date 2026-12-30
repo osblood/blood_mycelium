@@ -1,7 +1,7 @@
 O:
 format  = "hero.intent/1"
 level   = "domain"
-module  = "blood_lanes"
+module  = "blood_mycelium"
 domain  = "network"
 summary = "The node of this machine in the encrypted network between machines: links, ways, interface and messages"
 

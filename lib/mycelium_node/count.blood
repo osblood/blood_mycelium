@@ -1,5 +1,5 @@
 /// What went over the network: how much, with whom, and how long answers took.
-namespace lanes
+namespace mycelium_node
 
 pub const MINUTES: u64 = 60
 priv const NODES_MOST: u64 = 1000

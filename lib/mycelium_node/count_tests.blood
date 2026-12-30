@@ -1,5 +1,5 @@
 /// Tests of count.blood.
-namespace lanes
+namespace mycelium_node
 
 test "times and minutes" {
     for us in [0u64, 5, 15, 16, 100, 999, 12345, 4000000] { let t = time_of(bucket_of(us)); assert t <= us + us / 8 + 1 && t + t / 8 + 1 >= us }

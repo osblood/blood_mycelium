@@ -22,7 +22,7 @@
 struct pair { EVP_CIPHER_CTX *out, *in; };
 
 /* X25519. Each gives 0 when it worked. */
-int32_t lanes_x_public(const uint8_t *seed, size_t seed_len, uint8_t *out, size_t out_len) {
+int32_t mycelium_x_public(const uint8_t *seed, size_t seed_len, uint8_t *out, size_t out_len) {
     size_t n = 32;
     if (seed_len != 32 || out_len != 32) return 1;
     EVP_PKEY *k = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, seed, 32);
@@ -30,7 +30,7 @@ int32_t lanes_x_public(const uint8_t *seed, size_t seed_len, uint8_t *out, size_
     EVP_PKEY_free(k);
     return ok ? 0 : 1;
 }
-int32_t lanes_x_shared(const uint8_t *seed, size_t seed_len, const uint8_t *pub, size_t pub_len, uint8_t *out, size_t out_len) {
+int32_t mycelium_x_shared(const uint8_t *seed, size_t seed_len, const uint8_t *pub, size_t pub_len, uint8_t *out, size_t out_len) {
     size_t n = 32;
     if (seed_len != 32 || pub_len != 32 || out_len != 32) return 1;
     EVP_PKEY *mine = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, seed, 32);
@@ -43,7 +43,7 @@ int32_t lanes_x_shared(const uint8_t *seed, size_t seed_len, const uint8_t *pub,
     return ok ? 0 : 1;
 }
 
-void lanes_close(int64_t h) {
+void mycelium_close(int64_t h) {
     struct pair *p = (struct pair *)(intptr_t)h;
     if (!p) return;
     EVP_CIPHER_CTX_free(p->out);
@@ -52,20 +52,20 @@ void lanes_close(int64_t h) {
 }
 
 /* What two nodes share, ready for use; 0 when it cannot be. Not for two threads at once. */
-int64_t lanes_open(const uint8_t *seed, size_t seed_len, const uint8_t *pub, size_t pub_len) {
+int64_t mycelium_open(const uint8_t *seed, size_t seed_len, const uint8_t *pub, size_t pub_len) {
     uint8_t key[32];
-    if (lanes_x_shared(seed, seed_len, pub, pub_len, key, sizeof key) != 0) return 0;
+    if (mycelium_x_shared(seed, seed_len, pub, pub_len, key, sizeof key) != 0) return 0;
     struct pair *p = calloc(1, sizeof *p);
     int ok = p && (p->out = EVP_CIPHER_CTX_new()) && (p->in = EVP_CIPHER_CTX_new())
         && EVP_EncryptInit_ex(p->out, EVP_aes_256_gcm(), NULL, key, NULL) == 1
         && EVP_DecryptInit_ex(p->in, EVP_aes_256_gcm(), NULL, key, NULL) == 1;
     OPENSSL_cleanse(key, sizeof key);
-    if (!ok) { lanes_close((int64_t)(intptr_t)p); return 0; }
+    if (!ok) { mycelium_close((int64_t)(intptr_t)p); return 0; }
     return (int64_t)(intptr_t)p;
 }
 
 /* `out` is the text, its tag, and a nonce that is drawn here. */
-int32_t lanes_seal(int64_t h, const uint8_t *head, size_t head_len, const uint8_t *body, size_t body_len, uint8_t *out, size_t out_len) {
+int32_t mycelium_seal(int64_t h, const uint8_t *head, size_t head_len, const uint8_t *body, size_t body_len, uint8_t *out, size_t out_len) {
     struct pair *p = (struct pair *)(intptr_t)h;
     size_t n = head_len + body_len;
     if (!p || n > 65535 || out_len != n + TAG + NONCE) return 1;
@@ -79,7 +79,7 @@ int32_t lanes_seal(int64_t h, const uint8_t *head, size_t head_len, const uint8_
 }
 
 /* How long the text is, or -1. */
-int32_t lanes_unseal(int64_t h, const uint8_t *in, size_t in_len, uint8_t *out, size_t out_len) {
+int32_t mycelium_unseal(int64_t h, const uint8_t *in, size_t in_len, uint8_t *out, size_t out_len) {
     struct pair *p = (struct pair *)(intptr_t)h;
     if (!p || in_len < TAG + NONCE || in_len > 65535 || out_len < in_len - TAG - NONCE) return -1;
     size_t n = in_len - TAG - NONCE;
@@ -92,7 +92,7 @@ int32_t lanes_unseal(int64_t h, const uint8_t *in, size_t in_len, uint8_t *out, 
     return (int32_t)n;
 }
 
-int32_t lanes_random(uint8_t *out, size_t len) { return len <= 4096 && RAND_bytes(out, (int)len) == 1 ? 0 : 1; }
+int32_t mycelium_random(uint8_t *out, size_t len) { return len <= 4096 && RAND_bytes(out, (int)len) == 1 ? 0 : 1; }
 
 /* Sockets. An address is 16 bytes; one of IPv4 is written as ::ffff:a.b.c.d. */
 
@@ -113,7 +113,7 @@ static int tune(int fd) {
 }
 
 /* Listens at a port of all addresses; -errno when it cannot. */
-int32_t lanes_listen(int32_t port) {
+int32_t mycelium_listen(int32_t port) {
     int fd = new_socket(AF_INET6, SOCK_STREAM), one = 1, zero = 0;
     struct sockaddr_in6 at = {.sin6_family = AF_INET6, .sin6_port = htons((uint16_t)port)};
     if (fd < 0) return -told(errno);
@@ -123,14 +123,14 @@ int32_t lanes_listen(int32_t port) {
     return fd;
 }
 
-int32_t lanes_port(int32_t fd) {
+int32_t mycelium_port(int32_t fd) {
     struct sockaddr_in6 at;
     socklen_t n = sizeof at;
     return getsockname(fd, (struct sockaddr *)&at, &n) == 0 ? ntohs(at.sin6_port) : 0;
 }
 
 /* The next one that came, with where from; -errno when there is none. */
-int32_t lanes_accept(int32_t fd, uint8_t *from, size_t from_len, uint8_t *port, size_t port_len) {
+int32_t mycelium_accept(int32_t fd, uint8_t *from, size_t from_len, uint8_t *port, size_t port_len) {
     struct sockaddr_in6 at;
     socklen_t n = sizeof at;
     if (from_len != 16 || port_len != 2) return -EINVAL;
@@ -141,8 +141,8 @@ int32_t lanes_accept(int32_t fd, uint8_t *from, size_t from_len, uint8_t *port, 
     return tune(s);
 }
 
-/* Begins to connect. When the socket can be written to, lanes_dialed says how it went. */
-int32_t lanes_dial(const uint8_t *to, size_t to_len, int32_t port, uint32_t scope) {
+/* Begins to connect. When the socket can be written to, mycelium_dialed says how it went. */
+int32_t mycelium_dial(const uint8_t *to, size_t to_len, int32_t port, uint32_t scope) {
     if (to_len != 16) return -EINVAL;
     int v4 = is_v4(to), fd = new_socket(v4 ? AF_INET : AF_INET6, SOCK_STREAM), r;
     if (fd < 0) return -told(errno);
@@ -160,37 +160,37 @@ int32_t lanes_dial(const uint8_t *to, size_t to_len, int32_t port, uint32_t scop
     return fd;
 }
 
-int32_t lanes_dialed(int32_t fd) {
+int32_t mycelium_dialed(int32_t fd) {
     int e = 0;
     socklen_t n = sizeof e;
     return getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &n) != 0 ? errno : e;
 }
 
 /* Neither waits: how many bytes, 0 when the other side ended, or -errno. */
-int64_t lanes_send(int32_t fd, const uint8_t *b, size_t len) {
+int64_t mycelium_send(int32_t fd, const uint8_t *b, size_t len) {
     ssize_t n;
     do n = send(fd, b, len, MSG_DONTWAIT | MSG_NOSIGNAL); while (n < 0 && errno == EINTR);
     return n < 0 ? -told(errno) : n;
 }
-int64_t lanes_recv(int32_t fd, uint8_t *b, size_t len) {
+int64_t mycelium_recv(int32_t fd, uint8_t *b, size_t len) {
     ssize_t n;
     do n = recv(fd, b, len, MSG_DONTWAIT); while (n < 0 && errno == EINTR);
     return n < 0 ? -told(errno) : n;
 }
-void lanes_shut(int32_t fd) { close(fd); }
+void mycelium_shut(int32_t fd) { close(fd); }
 
 /* Waits for all sockets at once. Each has a number, and a socket that is closed is not waited for any more. With `edge`
  * it is told once that there is something, and not again until there is more. */
 #ifdef __APPLE__
-int32_t lanes_poll_new(void) { int fd = new_poll(); return fd < 0 ? -told(errno) : fd; }
-int32_t lanes_watch(int32_t poll, int32_t fd, uint64_t token, int32_t edge) {
+int32_t mycelium_poll_new(void) { int fd = new_poll(); return fd < 0 ? -told(errno) : fd; }
+int32_t mycelium_watch(int32_t poll, int32_t fd, uint64_t token, int32_t edge) {
     struct kevent e[2];
     EV_SET(&e[0], fd, EVFILT_READ, EV_ADD | (edge ? EV_CLEAR : 0), 0, 0, (void *)(uintptr_t)token);
     EV_SET(&e[1], fd, EVFILT_WRITE, EV_ADD | EV_CLEAR, 0, 0, (void *)(uintptr_t)token);
     return kevent(poll, e, edge ? 2 : 1, NULL, 0, NULL) == 0 ? 0 : -told(errno);
 }
 /* The numbers of those with something new, eight bytes each. To read and to write are two events here; each number is told once. */
-int32_t lanes_wait(int32_t poll, uint8_t *out, size_t len, int32_t ms) {
+int32_t mycelium_wait(int32_t poll, uint8_t *out, size_t len, int32_t ms) {
     struct kevent e[64];
     struct timespec t = {.tv_sec = ms / 1000, .tv_nsec = (long)(ms % 1000) * 1000000};
     int n = kevent(poll, NULL, 0, e, len / 8 < 64 ? (int)(len / 8) : 64, ms < 0 ? NULL : &t), k = 0;
@@ -205,31 +205,31 @@ int32_t lanes_wait(int32_t poll, uint8_t *out, size_t len, int32_t ms) {
 }
 
 /* Wakes the thread that waits for all of them: a kqueue with one event that we raise ourselves. */
-int32_t lanes_bell(void) {
+int32_t mycelium_bell(void) {
     int fd = kqueue();
     struct kevent e;
     EV_SET(&e, 1, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
     if (fd >= 0 && kevent(fd, &e, 1, NULL, 0, NULL) != 0) { int bad = errno; close(fd); return -told(bad); }
     return fd < 0 ? -told(errno) : fd;
 }
-void lanes_ring(int32_t fd) {
+void mycelium_ring(int32_t fd) {
     struct kevent e;
     EV_SET(&e, 1, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
     (void)kevent(fd, &e, 1, NULL, 0, NULL);
 }
-void lanes_quiet(int32_t fd) {
+void mycelium_quiet(int32_t fd) {
     struct kevent e;
     struct timespec now = {0};
     (void)kevent(fd, NULL, 0, &e, 1, &now);
 }
 #else
-int32_t lanes_poll_new(void) { int fd = new_poll(); return fd < 0 ? -told(errno) : fd; }
-int32_t lanes_watch(int32_t poll, int32_t fd, uint64_t token, int32_t edge) {
+int32_t mycelium_poll_new(void) { int fd = new_poll(); return fd < 0 ? -told(errno) : fd; }
+int32_t mycelium_watch(int32_t poll, int32_t fd, uint64_t token, int32_t edge) {
     struct epoll_event e = {.events = EPOLLIN | (edge ? EPOLLOUT | EPOLLRDHUP | EPOLLET : 0), .data.u64 = token};
     return epoll_ctl(poll, EPOLL_CTL_ADD, fd, &e) == 0 ? 0 : -errno;
 }
 /* The numbers of those with something new, eight bytes each. */
-int32_t lanes_wait(int32_t poll, uint8_t *out, size_t len, int32_t ms) {
+int32_t mycelium_wait(int32_t poll, uint8_t *out, size_t len, int32_t ms) {
     struct epoll_event e[64];
     int n = epoll_wait(poll, e, len / 8 < 64 ? (int)(len / 8) : 64, ms);
     if (n < 0) return errno == EINTR ? 0 : -errno;
@@ -238,13 +238,13 @@ int32_t lanes_wait(int32_t poll, uint8_t *out, size_t len, int32_t ms) {
 }
 
 /* Wakes the thread that waits for all of them. */
-int32_t lanes_bell(void) { int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC); return fd < 0 ? -errno : fd; }
-void lanes_ring(int32_t fd) { uint64_t one = 1; ssize_t n = write(fd, &one, 8); (void)n; }
-void lanes_quiet(int32_t fd) { uint64_t x; ssize_t n = read(fd, &x, 8); (void)n; }
+int32_t mycelium_bell(void) { int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC); return fd < 0 ? -errno : fd; }
+void mycelium_ring(int32_t fd) { uint64_t one = 1; ssize_t n = write(fd, &one, 8); (void)n; }
+void mycelium_quiet(int32_t fd) { uint64_t x; ssize_t n = read(fd, &x, 8); (void)n; }
 #endif
 
 /* The calls on the own network. The port is shared with other nodes on this machine, and each of them hears all calls. */
-int32_t lanes_ear(int32_t port) {
+int32_t mycelium_ear(int32_t port) {
     int fd = new_socket(AF_INET6, SOCK_DGRAM), one = 1;
     struct sockaddr_in6 at = {.sin6_family = AF_INET6, .sin6_port = htons((uint16_t)port)};
     if (fd < 0) return -told(errno);
@@ -260,7 +260,7 @@ int32_t lanes_ear(int32_t port) {
 }
 
 /* Joins on each network there is by now, and calls on each. Gives how many heard it leave. */
-int32_t lanes_call(int32_t fd, int32_t port, const uint8_t *b, size_t len) {
+int32_t mycelium_call(int32_t fd, int32_t port, const uint8_t *b, size_t len) {
     struct ifaddrs *all = NULL;
     int n = 0;
     struct ipv6_mreq m = {0};
@@ -285,7 +285,7 @@ int32_t lanes_call(int32_t fd, int32_t port, const uint8_t *b, size_t len) {
 }
 
 /* One call that came: its length, who called and on which network; -errno when there is none. Only a neighbour is heard. */
-int32_t lanes_hear(int32_t fd, uint8_t *b, size_t len, uint8_t *from, size_t from_len, uint8_t *scope, size_t scope_len) {
+int32_t mycelium_hear(int32_t fd, uint8_t *b, size_t len, uint8_t *from, size_t from_len, uint8_t *scope, size_t scope_len) {
     struct sockaddr_in6 at;
     socklen_t n = sizeof at;
     if (from_len != 16 || scope_len != 4) return -EINVAL;

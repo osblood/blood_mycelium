@@ -1,19 +1,19 @@
 /// Tests of desk.blood and of what the commands show.
-namespace hlanes
+namespace hmycelium
 
 priv fn is_refused(s: network.Settings) -> bool { (try plan(s)).is_err() }
 
 test "settings become those of the node, or are refused with a reason" {
     let s = first_settings()
-    assert plan(s)? is .Some(p) && p.tun is .None && !p.fixed && p.topics == [PING] && p.peers.len() == lanes.FIRST_PEERS.len
-    s.interface = "lanes0"
+    assert plan(s)? is .Some(p) && p.tun is .None && !p.fixed && p.topics == [PING] && p.peers.len() == mycelium_node.FIRST_PEERS.len
+    s.interface = "myc0"
     s.port = 9700
-    assert plan(s)? is .Some(p) && p.fixed && p.tun is .Some(t) && t.name == "lanes0" && t.net is .Some(n) && n.text() == "400::/7"
+    assert plan(s)? is .Some(p) && p.fixed && p.tun is .Some(t) && t.name == "myc0" && t.net is .Some(n) && n.text() == "400::/7"
     s.net = ""
     assert plan(s)? is .Some(p) && p.tun is .Some(t) && t.net is .None
-    for bad in ["10.0.0.0/8", "::/0", "400::"] { let x = s.clone(); x.net = bad; assert is_refused(x) }
-    for bad in ["a/b", "sixteen_letters_", "a b", "é"] { let x = s.clone(); x.interface = bad; assert is_refused(x) }
-    for bad in ["1.2.3.4:9651", "quic://1.2.3.4:9651", ""] { let x = s.clone(); x.peers = [bad]; assert is_refused(x) }
+    for bad in ["10.0.0.0/8", "::/0", "400::"] { let x = s.clone(); x.net = bad.clone(); assert is_refused(x) }
+    for bad in ["a/b", "sixteen_letters_", "a b", "é"] { let x = s.clone(); x.interface = bad.clone(); assert is_refused(x) }
+    for bad in ["1.2.3.4:9651", "quic://1.2.3.4:9651", ""] { let x = s.clone(); x.peers = [bad.clone()]; assert is_refused(x) }
     let x = s.clone()
     x.topics = [""]
     assert is_refused(x)
@@ -21,22 +21,29 @@ test "settings become those of the node, or are refused with a reason" {
     assert plan(s)? is .None
 }
 
-test "the key is made once, and only a key is taken for one" {
-    provide { std.sys.MemFs, lanes.Wires } {
+// That the key is made, once and only for its owner, is in integration_test: files in memory have no rights.
+test "only a key is taken for one, and what cannot be read stays" {
+    provide { std.sys.MemFs, mycelium_node.Wires } {
         std.sys.Fs.make_dir_all("/k")?
-        let key = kept_key("/k")?
-        assert key.len() == 32 && kept_key("/k")? == key
         // As Mycelium keeps it.
         let raw: Vec<u8> = Vec.filled(32, 7u8)
         std.sys.Fs.write_atomic("/k/$KEY_FILE", raw)?
         assert kept_key("/k")? == raw
+        std.sys.Fs.write_atomic("/k/$KEY_FILE", std.bytes.of_str("${"07".repeat(32)}\n"))?
+        assert kept_key("/k")? == raw
         std.sys.Fs.write_atomic("/k/$KEY_FILE", std.bytes.of_str("abc"))?
         assert (try kept_key("/k")).is_err()
         // Settings that cannot be read are not replaced by others.
-        assert kept_settings("/k")? == first_settings()
+        assert std.json.encode(kept_settings("/k")?) == std.json.encode(first_settings())
         std.sys.Fs.write_atomic("/k/$SETTINGS_FILE", std.bytes.of_str("{"))?
         assert (try kept_settings("/k")).is_err()
     }
 }
 
 test "milliseconds" { assert millis(0) == "0.000" && millis(1234567) == "1234.567" && millis(1005) == "1.005" }
+
+test "the session of the owner is only that of this key" {
+    let (a, b): (Vec<u8>, Vec<u8>) = (Vec.filled(32, 1u8), Vec.filled(32, 2u8))
+    assert owner_session(a).len() == 16 && is_same(owner_session(a), owner_session(a))
+    assert !is_same(owner_session(a), owner_session(b)) && !is_same(owner_session(a), []) && !is_same(owner_session(a), rpcbin.no_session())
+}

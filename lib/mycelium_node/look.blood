@@ -1,5 +1,5 @@
 /// How the node is, for people and programs that ask: plain values, made in one moment.
-namespace lanes
+namespace mycelium_node
 
 @derive(std.Copy, std.Eq) pub enum Health { Up, Trying, Down }
 

@@ -1,0 +1,58 @@
+/// Tests of links.blood.
+namespace mycelium_node
+
+test "endpoints" {
+    assert endpoint("tcp://1.2.3.4:9651") is .Some((h, p)) && h == "1.2.3.4" && p == 9651
+    assert endpoint("tcp://[2a01:4f8::1]:9651") is .Some((h, _)) && h == "2a01:4f8::1"
+    assert endpoint("tcp://node.example.org:1") is .Some((h, _)) && h == "node.example.org"
+    for bad in ["quic://1.2.3.4:1", "tcp://1.2.3.4", "tcp://:9", "tcp://a:0", "tcp://a:99999", "tcp://1::2:3"] { assert endpoint(bad) is .None }
+    let a = address_in("10.1.2.3") ?? Address {}
+    assert is_four(a) && socket_text(a, 5) == "10.1.2.3:5"
+}
+
+test "nets as they are written" {
+    assert subnet_in("400::/7") is .Some(s) && s.bits == 7 && s.text() == "400::/7"
+    assert subnet_in("5a1:2:3:4::/64") is .Some(s) && s.bits == 64
+    for bad in ["400::", "400::/129", "2001:db8::/32", "10.0.0.0/8", "400::1/7", "::/0", "x/7", "400::/7/7"] { assert subnet_in(bad) is .None }
+}
+
+priv fn plan_of(port: u16, peers: Vec<str>, tun: str) -> Settings { Settings { port, peers: peers.clone(), discovery: false, tun: if tun == "" { .None } else { .Some(Tun { name: tun.clone() }) } } }
+priv fn dies(mut a: State) needs { Wires } { turn_off(mut a, 9 * SEC); assert a.poll == -1 && a.c.p.tun == -1 && a.targets.len() == 0 }
+
+test "a change of peers or topics leaves the sockets and the interface as they are" {
+    provide { Wires } {
+        let sip = std.crypto.SipKey.from_bytes([3u8; 16])
+        let a = new_state(seeds(31), public_of(seeds(31)) ?? [], [1, 2, 3, 4, 5, 6, 7, 8], sip, SEC)
+        turn_on(mut a, plan_of(0, [], ""), SEC)
+        let two: Vec<u8> = Vec.filled(8, 0u8)
+        assert Wires.tun_pair(mut two) == 0
+        let (ours, machine) = (std.bytes.load_u32_le(two, 0).to_i32(), std.bytes.load_u32_le(two, 4).to_i32())
+        a.c.p.tun = ours
+        a.settings.tun = .Some(Tun { name: "test" })
+        let (poll, listener, port) = (a.poll, a.listener, a.port)
+        assert port != 0
+        // Nobody listens there, so it stays a socket that is being connected, or one that failed.
+        turn_on(mut a, plan_of(0, ["tcp://127.0.0.1:1"], "test"), 2 * SEC)
+        let _ = turn(mut a, [], 0, 2 * SEC)
+        assert a.targets.len() == 1 && a.poll == poll && a.listener == listener && a.port == port && a.c.p.tun == ours
+        turn_on(mut a, plan_of(0, ["tcp://127.0.0.1:2"], "test"), 3 * SEC)
+        assert a.targets.len() == 1 && a.targets.contains("tcp://127.0.0.1:2") && a.poll == poll && a.c.p.tun == ours
+        // Another way of listening is a new start, and the interface still stays.
+        let s = plan_of(0, [], "test")
+        s.fixed = true
+        turn_on(mut a, s, 4 * SEC)
+        assert a.targets.len() == 0 && a.on && a.c.p.tun == ours && a.tun_trouble == ""
+        // It still is heard: something is written at its other end.
+        assert Wires.tun_write(machine, [1u8, 2, 3]) == 3
+        let room: Vec<u8> = Vec.filled(512, 0u8)
+        let heard = false
+        for i in 0..Wires.wait(a.poll, mut room, 100).to_u64() { if std.bytes.load_u64_le(room, i * 8) == TUN { heard = true } }
+        assert heard
+        let s = plan_of(0, [], "")
+        s.fixed = true
+        turn_on(mut a, s, 5 * SEC)
+        assert a.c.p.tun == -1 && Wires.tun_write(machine, [1u8]) < 0
+        Wires.shut(machine)
+        dies(mut a)
+    }
+}

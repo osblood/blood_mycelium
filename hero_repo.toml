@@ -1,0 +1,48 @@
+# hero_repo.toml — blood_mycelium
+
+name        = "blood_mycelium"
+display     = "Blood Mycelium"
+description = "One encrypted network between machines, with an IPv6 address for each: a node with a network interface and messages, in Blood."
+status      = "construction"
+forge_org   = "blood_code"
+forge_repo  = "blood_mycelium"
+forge_repo_branch = "development"
+
+[[content]]
+name         = "blood_mycelium_docs"
+path         = "docs"
+display      = "blood_mycelium Docs"
+description  = "Collection marker over the blood_mycelium books."
+status       = "ok"
+content_type = "hero_collection"
+dependencies = []
+
+[[content]]
+name         = "blood_mycelium_manual"
+path         = "docs/blood_mycelium_manual"
+display      = "Mycelium Manual"
+description  = "The network between machines: start, interface, messages, and how it works."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []
+
+[[services]]
+name = "blood_mycelium"
+path = "services/blood_mycelium"
+display = "Blood Mycelium"
+description = "The node of this machine in the network between machines."
+version = "0.1.0"
+status = "construction"
+prefix = ""
+purpose = ["rpc"]
+implementation = "other"
+# It has one socket, rpc_bin.sock, and that is not declared: hero_router would take another name than
+# `rpc` as another service. Without one it takes the name of the repo.
+sockets = []
+dioxuswidgets = []
+dependencies = []
+
+[[services.binaries]]
+name = "hmycelium"
+server_args = ["--server"]
+description = "The node (--server) and the command line."

@@ -1,0 +1,27 @@
+# blood_mycelium
+
+**One encrypted network between machines.** Every machine gets an IPv6 address of its own that belongs to its key. The nodes find the way to each other, also over others, and nobody between can read what is sent.
+
+It is a small node for the network of Mycelium, written in Blood: it speaks the same protocol, and works together with the public nodes.
+
+| Part | What it is |
+|---|---|
+| `lib/mycelium_node` | the node as a library: links, ways, messages, the network interface. For every program in Blood |
+| `server` | `hmycelium`: the node as a service, with its command line |
+| `services/blood_mycelium` | what other programs can call |
+| `integration_test/pair.sh` | nodes of root and of a user on one machine, tested for real |
+
+```bash
+make run                      # build, install, start under hero_proc
+hmycelium status                 # the key and address of this machine
+hmycelium ping <key or address>  # a message there and back
+hmycelium set interface myc0   # a network interface for all programs (root, or see the manual)
+make test                     # unit tests
+make release test-pair        # root and you, with interfaces; needs sudo
+```
+
+It needs Blood 0.0.28 and OpenSSL 3. The interface works on Linux only.
+
+The manual: [docs/blood_mycelium_manual](docs/blood_mycelium_manual/01_introduction.md).
+
+License: Apache 2.0, see `LICENSE` and `NOTICE`.

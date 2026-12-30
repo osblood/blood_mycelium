@@ -1,5 +1,5 @@
 /// Tests of routes.blood.
-namespace lanes
+namespace mycelium_node
 
 // Nodes that are joined in memory.
 

@@ -1,4 +1,4 @@
-# blood_lanes.network — the node of this machine in the network between machines
+# blood_mycelium.network — the node of this machine in the network between machines
 
 # What the node is told to do. It is kept, and used at each start
 Settings = {
@@ -154,19 +154,19 @@ service Network {
   description: "The node of this machine in the network between machines: links, ways, the interface, and messages."
 
   status_get()                              -> Status                       @auth(public)          @readonly # who this node is, and what is wrong if anything
-  settings_get()                            -> Settings                     @auth("lanes.settings") @readonly # what the node was told to do
-  settings_set(settings: Settings)          -> Status                       @auth("lanes.settings")           # keep these and use them now; links go down and up again
-  peer_add(endpoint: str)                   -> Settings                     @auth("lanes.settings")           # link to this node now and at each start, such as tcp://1.2.3.4:9651
-  peer_remove(endpoint: str)                -> Settings                     @auth("lanes.settings")           # do not link to it any more
+  settings_get()                            -> Settings                     @auth("mycelium.settings") @readonly # what the node was told to do
+  settings_set(settings: Settings)          -> Status                       @auth("mycelium.settings")           # keep these and use them now; links go down and up again
+  peer_add(endpoint: str)                   -> Settings                     @auth("mycelium.settings")           # link to this node now and at each start, such as tcp://1.2.3.4:9651
+  peer_remove(endpoint: str)                -> Settings                     @auth("mycelium.settings")           # do not link to it any more
 
-  peer_list()                               -> [Peer]                       @auth("lanes.look")     @readonly # neighbours, and those that should be
-  route_list()                              -> Routes                       @auth("lanes.look")     @readonly # known ways to all other nodes
-  traffic_get()                             -> Traffic                      @auth("lanes.look")     @readonly # what was sent, came, and went wrong
-  address_owner(address: str)               -> str                          @auth("lanes.look")     @readonly # key of the node that has this address; asks the network when needed, up to 5 seconds
-  ping(ping: Ping)                          -> PingResult                   @auth("lanes.look")     @readonly # a message there and back; the other node must be one of blood_lanes
+  peer_list()                               -> [Peer]                       @auth("mycelium.look")     @readonly # neighbours, and those that should be
+  route_list()                              -> Routes                       @auth("mycelium.look")     @readonly # known ways to all other nodes
+  traffic_get()                             -> Traffic                      @auth("mycelium.look")     @readonly # what was sent, came, and went wrong
+  address_owner(address: str)               -> str                          @auth("mycelium.look")     @readonly # key of the node that has this address; asks the network when needed, up to 5 seconds
+  ping(ping: Ping)                          -> PingResult                   @auth("mycelium.look")     @readonly # a message there and back; the other node must be one of blood_mycelium
 
-  message_send(message: MessageSend)        -> MessageSent                  @auth("lanes.messages")           # send a message, and wait for its answer if asked
-  message_next(ask: MessageAsk)             -> [Message]                    @auth("lanes.messages")           # take the oldest message on a topic, or wait for one; [] = none came. Opens the topic for a while
-  message_reply(reply: MessageReply)        -> bool                         @auth("lanes.messages")           # answer a message
-  message_state(message: MessageAbout)      -> MessageProgress              @auth("lanes.messages") @readonly # how far a message of ours is; known for some minutes
+  message_send(message: MessageSend)        -> MessageSent                  @auth("mycelium.messages")           # send a message, and wait for its answer if asked
+  message_next(ask: MessageAsk)             -> [Message]                    @auth("mycelium.messages")           # take the oldest message on a topic, or wait for one; [] = none came. Opens the topic for a while
+  message_reply(reply: MessageReply)        -> bool                         @auth("mycelium.messages")           # answer a message
+  message_state(message: MessageAbout)      -> MessageProgress              @auth("mycelium.messages") @readonly # how far a message of ours is; known for some minutes
 }

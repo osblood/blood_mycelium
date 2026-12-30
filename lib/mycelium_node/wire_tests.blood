@@ -1,5 +1,5 @@
 /// Tests of wire.blood.
-namespace lanes
+namespace mycelium_node
 
 priv fn test_id() -> RouterId { RouterId { a: 0x0102030405060708, b: 2, c: 3, d: 4, run: 99 } }
 

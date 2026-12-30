@@ -1,11 +1,12 @@
 /// The commands of this service for people. They call the running node; only `interface` works by itself, for root.
-namespace hlanes
+namespace hmycelium
 
-priv fn call(name: str, args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Stdio } {
+priv fn call(name: str, args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let mine: Option<Vec<u8>> = (try read_key("${folder_of(name)}/$KEY_FILE")).ok()
     try {
-        let peer = command_line.connect(name)?
-        defer { command_line.disconnect(peer) ?? () }
-        let known = provide { hlanes.network.NetworkApi.Remote(peer) } { own(args)? }
+        let peer = if mine is .Some(key) { rpcbin.Peer { service: name.clone(), path: rpcbin.socket_of(name), session: owner_session(key) } } else { command_line.connect(name)? }
+        defer { if mine is .None { command_line.disconnect(peer) ?? () } }
+        let known = provide { hmycelium.network.NetworkApi.Remote(peer) } { own(args)? }
         known ?? command_line.wrong_command(name)
     } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
 }
@@ -43,7 +44,7 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { network.NetworkApi, std.sys.St
         "unlink" if n == 2 => { let _ = network.NetworkApi.peer_remove(args[1])? },
         "routes" if n == 1 => {
             let r = network.NetworkApi.route_list()?
-            show([[if x.chosen { "*" } else { " " }, x.home.clone(), "over ${or_none(x.over)}", if x.metric == lanes.FAR { "no way any more" } else { "cost ${x.metric.to_u32() + x.link.to_u32()}" }, x.key.clone()] for x in r.routes])
+            show([[if x.chosen { "*" } else { " " }, x.home.clone(), "over ${or_none(x.over)}", if x.metric == mycelium_node.FAR { "no way any more" } else { "cost ${x.metric.to_u32() + x.link.to_u32()}" }, x.key.clone()] for x in r.routes])
             for a in r.asked { command_line.say("? $a") }
         },
         "traffic" if n == 1 => {
@@ -103,15 +104,15 @@ priv fn say_payload(b64: str) needs { std.sys.Stdio } {
     command_line.say((try std.text.from_utf8(b)).ok() ?? "(${b.len()} bytes that are no text)")
 }
 
-priv fn interface(name: str, args: Vec<str>) -> u8 needs { lanes.Wires, std.sys.Stdio } {
+priv fn interface(name: str, args: Vec<str>) -> u8 needs { mycelium_node.Wires, std.sys.Stdio } {
     let n = args.len()
     let bad: str = ""
-    if n == 3 && args[1] == "remove" { bad = lanes.drop_interface(args[2]) } else if (n == 5 || n == 6) && args[1] == "make" {
-        let net: Option<lanes.Subnet> = if n == 6 { lanes.subnet_in(args[5]) } else { lanes.subnet_in("400::/7") }
+    if n == 3 && args[1] == "remove" { bad = mycelium_node.drop_interface(args[2]) } else if (n == 5 || n == 6) && args[1] == "make" {
+        let net: Option<mycelium_node.Subnet> = if n == 6 { mycelium_node.subnet_in(args[5]) } else { mycelium_node.subnet_in("400::/7") }
         if n == 6 && args[5] != "-" && net is .None { bad = "`${args[5]}` is not a net in 400::/7" }
         if args[2].is_empty() || !is_interface(args[2]) { bad = "`${args[2]}` cannot be the name of an interface" }
-        let at = lanes.address_to(args[4]) catch { _ => { bad = "`${args[4]}` is not the address of a node"; lanes.Address {} } }
-        if bad.is_empty() { bad = lanes.keep_interface(args[2], args[3], at, net) }
+        let at = mycelium_node.address_to(args[4]) catch { _ => { bad = "`${args[4]}` is not the address of a node"; mycelium_node.Address {} } }
+        if bad.is_empty() { bad = mycelium_node.keep_interface(args[2], args[3], at, net) }
     } else { return command_line.wrong_command(name) }
     if bad.is_empty() { 0 } else { std.sys.Stdio.eprintln(bad); 1 }
 }

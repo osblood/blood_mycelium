@@ -1,30 +1,30 @@
 /// What is kept: the settings and the secret key, two small files in the folder of the service. Both are only for its owner.
-namespace hlanes
+namespace hmycelium
 
 /// The key of the node: 32 bytes, or 64 hex digits. `priv_key.bin` of Mycelium can stand here too.
-priv const KEY_FILE: str = "secret.key"
+pub const KEY_FILE: str = "secret.key"
 priv const SETTINGS_FILE: str = "settings.json"
-/// Nodes of blood_lanes answer on this topic with what they got.
-pub const PING: str = "lanes.ping"
+/// Nodes of blood_mycelium answer on this topic with what they got.
+pub const PING: str = "mycelium.ping"
 priv const NAME_MOST: u64 = 15
 
 pub fn wrong(text: str) -> rpcbin.Fault { rpcbin.Fault { status: 1, code: -32602, text: text.clone() } }
 pub fn broken(text: str) -> rpcbin.Fault { rpcbin.Fault { status: 1, code: -32603, text: text.clone() } }
 
 /// Without an interface, and linked to the public nodes.
-pub fn first_settings() -> network.Settings { network.Settings { on: true, port: 0, peers: [p.clone() for p in lanes.FIRST_PEERS], discovery: true, interface: "", net: "400::/7", topics: [] } }
+pub fn first_settings() -> network.Settings { network.Settings { on: true, port: 0, peers: [p.clone() for p in mycelium_node.FIRST_PEERS], discovery: true, interface: "", net: "400::/7", topics: [] } }
 
 /// The settings as the node takes them, or what is wrong with them.
-pub fn plan(s: network.Settings) -> Option<lanes.Settings> fails { rpcbin.Fault } {
-    for p in s.peers { if lanes.endpoint(p) is .None { fail wrong("peers: `$p` is not like tcp://1.2.3.4:9651") } }
+pub fn plan(s: network.Settings) -> Option<mycelium_node.Settings> fails { rpcbin.Fault } {
+    for p in s.peers { if mycelium_node.endpoint(p) is .None { fail wrong("peers: `$p` is not like tcp://1.2.3.4:9651") } }
     for t in s.topics { if t.is_empty() || t.len() > 255 { fail wrong("topics: a topic has 1 to 255 bytes") } }
-    let net: Option<lanes.Subnet> = .None
-    if !s.net.is_empty() { net = lanes.subnet_in(s.net); if net is .None { fail wrong("net: `${s.net}` is not a net in 400::/7, such as 400::/7 itself") } }
+    let net: Option<mycelium_node.Subnet> = .None
+    if !s.net.is_empty() { net = mycelium_node.subnet_in(s.net); if net is .None { fail wrong("net: `${s.net}` is not a net in 400::/7, such as 400::/7 itself") } }
     if !is_interface(s.interface) { fail wrong("interface: a name has at most $NAME_MOST letters, digits, - and _") }
     if !s.on { return .None }
     let topics = s.topics.clone()
     topics.push(PING.clone())
-    .Some(lanes.Settings { port: s.port, peers: s.peers.clone(), discovery: s.discovery, fixed: s.port != 0, topics, tun: if s.interface.is_empty() { .None } else { .Some(lanes.Tun { name: s.interface.clone(), net }) } })
+    .Some(mycelium_node.Settings { port: s.port, peers: s.peers.clone(), discovery: s.discovery, fixed: s.port != 0, topics, tun: if s.interface.is_empty() { .None } else { .Some(mycelium_node.Tun { name: s.interface.clone(), net }) } })
 }
 pub fn is_interface(name: str) -> bool {
     if name.len() > NAME_MOST { return false }
@@ -38,15 +38,18 @@ pub shareable service Desk {
     fn change(s: network.Settings) -> str fails { rpcbin.Fault }
 }
 
-pub layer Desk.On(folder: str, now: std.sync.Mutex<network.Settings>): Desk needs { std.sys.Fs, lanes.Node } {
+pub layer Desk.On(folder: str, now: std.sync.Mutex<network.Settings>): Desk needs { std.sys.Fs, mycelium_node.Node } {
     fn settings() -> network.Settings { now.with { mut s => s.clone() } }
     fn change(s: network.Settings) -> str fails { rpcbin.Fault } {
         let to = plan(s)?
         std.sys.Fs.write_atomic("$folder/$SETTINGS_FILE", std.bytes.of_str(std.json.encode(s))) catch { std.sys.IoError { kind, .. } => fail broken("the settings could not be kept: $kind") }
         now.with { mut old => old = s.clone() }
-        lanes.Node.switch(to)
+        mycelium_node.Node.switch(to)
     }
 }
+
+/// Where the service `name` of this user keeps its files.
+pub fn folder_of(name: str) -> str needs { std.sys.Env } { "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? ""}/hero/var"}/$name" }
 
 /// The settings that were kept, or the first ones.
 pub fn kept_settings(folder: str) -> network.Settings needs { std.sys.Fs } fails { rpcbin.Fault } {
@@ -57,11 +60,11 @@ pub fn kept_settings(folder: str) -> network.Settings needs { std.sys.Fs } fails
 }
 
 /// The secret key. The first time it is made.
-pub fn kept_key(folder: str) -> Vec<u8> needs { std.sys.Fs, lanes.Wires } fails { rpcbin.Fault } {
+pub fn kept_key(folder: str) -> Vec<u8> needs { std.sys.Fs, mycelium_node.Wires } fails { rpcbin.Fault } {
     let file = "$folder/$KEY_FILE"
     let is_there = std.sys.Fs.exists(file) catch { std.sys.IoError { kind, .. } => fail broken("$file: $kind") }
     if !is_there {
-        let key = lanes.random(32) ?? fail broken("this machine gives no random numbers")
+        let key = mycelium_node.random(32) ?? fail broken("this machine gives no random numbers")
         try {
             let f = std.sys.Fs.open(file, .CreateNew)?
             defer std.sys.Fs.close_quiet(move f)
@@ -72,9 +75,28 @@ pub fn kept_key(folder: str) -> Vec<u8> needs { std.sys.Fs, lanes.Wires } fails 
         } catch { std.sys.IoError { kind, .. } => fail broken("$file could not be made: $kind") }
         return key
     }
+    read_key(file)?
+}
+pub fn read_key(file: str) -> Vec<u8> needs { std.sys.Fs } fails { rpcbin.Fault } {
     let raw = std.sys.Fs.read(file) catch { std.sys.IoError { kind, .. } => fail broken("$file: $kind") }
     if raw.len() == 32 { return raw }
     let key = std.enc.hex_decode_vec(std.text.trim(std.text.from_utf8_slice(raw) ?? "")) ?? []
     if key.len() != 32 { fail broken("$file is not a key: it has 32 bytes, or 64 hex digits") }
     key
+}
+
+/// The session of the command line: who can read the secret key owns the node. So it can be managed while no router runs,
+/// also one that starts before the router does. Everybody else is looked up at the router.
+pub fn owner_session(key: Vec<u8>) -> Vec<u8> {
+    let all = std.bytes.of_str("blood_mycelium command line 1")
+    for b in key { all.push(b) }
+    let h = std.hash.blake3(all)
+    [h[i] for i in 0u64..16]
+}
+/// Takes the same time wherever they differ.
+pub fn is_same(a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a.len() != b.len() { return false }
+    let d: u8 = 0
+    for i in 0..a.len() { d |= a[i] ^ b[i] }
+    d == 0
 }

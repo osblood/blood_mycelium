@@ -1,7 +1,7 @@
 /// The ways between the nodes: which neighbour is next on the way to each of them. The rules are those of Mycelium (Babel,
 /// RFC 8966), so that both kinds of nodes work in one network. All of it is one state that is
 /// told what came and what time it is; what is to go out stands at each link. No socket is here: see links.blood.
-namespace lanes
+namespace mycelium_node
 
 /// Times here are in microseconds, on a clock that only goes forward.
 pub const SEC: i64 = 1000000

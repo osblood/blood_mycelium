@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.28"
-    members: ["server", "lib/lanes", "lib/rpcbin", "lib/command_line"]
+    members: ["server", "lib/mycelium_node", "lib/rpcbin", "lib/command_line"]
 }

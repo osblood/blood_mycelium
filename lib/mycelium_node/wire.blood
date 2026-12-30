@@ -1,6 +1,6 @@
 /// What goes over a link between two nodes, byte for byte as Mycelium has it, so that both kinds are in one network: packets
 /// with data, and what the nodes tell each other about ways, which is Babel (RFC 8966) with ids of 40 bytes.
-namespace lanes
+namespace mycelium_node
 
 @derive(std.Copy, std.Eq, std.Hash) pub struct Address { pub hi: u64 = 0, pub lo: u64 = 0 }
 /// The public key of a node, two bytes for a zone, and six that say which run of it.

@@ -3,7 +3,7 @@
 ///
 /// A program makes the state and the bells (`new_state`, `new_bells`), provides `Node.Live` with them, calls `Node.become`
 /// and `Node.switch`, and lets one task run `run_links` and another one call `look_up_names`.
-namespace lanes
+namespace mycelium_node
 
 /// So long who waits sleeps before it looks whether it has to stop.
 priv const LOOK_NS: u64 = 200000000

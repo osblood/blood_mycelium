@@ -1,6 +1,6 @@
 /// Packets: sealed for the node they go to, so that no node between can read them, and opened here. What is in one is a
 /// part of a message, an IPv6 packet of the TUN interface, or a complaint of a node on the way (ICMP).
-namespace lanes
+namespace mycelium_node
 
 /// The first two bytes of what is sealed: the version, and what it is. Two more are always 0.
 priv const VERSION: u8 = 1

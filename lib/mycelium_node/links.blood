@@ -1,6 +1,6 @@
 /// The node as it runs: its links to other nodes over TCP, who it dials and who comes, the calls on the own network by which
 /// nodes find each other, and the TUN interface. One thread does all that comes; who sends does it at once, on its own thread.
-namespace lanes
+namespace mycelium_node
 
 /// How a node is to run. Port 0: one that is free, which then has to be kept. A `fixed` port is what somebody asked for:
 /// without that, another is taken when it is not free for long.
@@ -107,23 +107,51 @@ priv fn socket_text(a: Address, port: u16) -> str { if is_four(a) { "${std.sys.I
 
 // On and off.
 
+/// Whether the interface is still the one that is wanted.
+priv fn same_tun(x: Option<Tun>, y: Option<Tun>) -> bool { if x is .Some(a) { if y is .Some(b) { a.name == b.name && a.net == b.net } else { false } } else { y is .None } }
+priv fn add_targets(mut a: State, now: i64) {
+    for p in a.settings.peers.clone() {
+        if a.targets.contains(p) { let _ = a.targets.modify(p) { mut t => t.kind = .Static }; continue }
+        if endpoint(p) is .Some((host, port)) { let at = address_in(host); let _ = a.targets.insert(p.clone(), Target { host, port, at, found: now }) }
+    }
+}
+priv fn open_topics(mut a: State, now: i64) { a.c.always = a.settings.topics.clone(); for t in a.c.always.clone() { let _ = a.c.topics.insert(t.clone(), now) } }
+
+/// On with these settings. When it is on already, what stays the same is not touched: neither the links to other peers, nor
+/// the interface, which programs have connections over.
 pub fn turn_on(mut a: State, s: Settings, now: i64) needs { Wires } {
-    turn_off(mut a, now)
+    let stays = a.on && a.settings.port == s.port && a.settings.fixed == s.fixed && a.settings.calls == s.calls && a.settings.discovery == s.discovery
+    let tun: i32 = -1
+    if same_tun(a.settings.tun, s.tun) { if !stays { tun = a.c.p.tun; a.c.p.tun = -1 } } else { close_tun(mut a); a.tun_trouble = ""; a.tun_next = 0 }
+    let said = a.tun_trouble.clone()
+    if !stays { turn_off(mut a, now) }
     a.settings = Settings { port: s.port, peers: s.peers.clone(), discovery: s.discovery, fixed: s.fixed, calls: s.calls, topics: s.topics.clone(), tun: if s.tun is .Some(t) { .Some(Tun { name: t.name.clone(), net: t.net }) } else { .None } }
-    a.on = true
-    a.trouble = ""
-    a.began = now
-    a.c.always = s.topics.clone()
-    for t in s.topics { let _ = a.c.topics.insert(t.clone(), now) }
-    a.tun_next = 0
-    a.poll = Wires.poll_new()
-    a.bell = Wires.bell()
-    let _ = Wires.watch(a.poll, a.bell, RING, 0)
-    a.ticked = 0
-    a.called = 0
-    for p in s.peers { if endpoint(p) is .Some((host, port)) { let at = address_in(host); let _ = a.targets.insert(p.clone(), Target { host, port, at, found: now }) } }
+    if stays {
+        let old = [name.clone() for (name, t) in a.targets.entries() if t.kind == .Static && !s.peers.contains(name)]
+        for name in old {
+            let .Some(t) = a.targets.remove(name) else { continue }
+            // One that is up is closed with its link, and only there.
+            if t.up { drop_link(mut a, t.peer, now) } else if t.fd >= 0 { Wires.shut(t.fd) }
+        }
+    } else {
+        a.on = true
+        a.trouble = ""
+        a.began = now
+        a.poll = Wires.poll_new()
+        a.bell = Wires.bell()
+        let _ = Wires.watch(a.poll, a.bell, RING, 0)
+        a.ticked = 0
+        a.called = 0
+        a.tun_next = 0
+        if tun >= 0 { a.c.p.tun = tun; a.tun_trouble = said; let _ = Wires.watch(a.poll, tun, TUN, 0) }
+    }
+    open_topics(mut a, now)
+    add_targets(mut a, now)
     open_door(mut a, now)
     open_tun(mut a, now)
+    // Its thread looks at once whom to dial.
+    a.ticked = 0
+    Wires.ring(a.bell)
 }
 
 priv fn put_address(a: Address) -> Vec<u8> { let b = std.bytes.Bytes.with_capacity(16); a.put(mut b); std.bytes.Bytes.into_vec(move b) }

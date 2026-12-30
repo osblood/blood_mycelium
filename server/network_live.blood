@@ -1,73 +1,73 @@
 /// What the domain `network` does: it asks the node, and tells it in the words of the contract.
-namespace hlanes.network
+namespace hmycelium.network
 
 priv const PING_MOST: u32 = 16777216
 priv const WAIT_MOST: u32 = 300
 
-priv fn fault(e: lanes.Lost) -> rpcbin.Fault {
+priv fn fault(e: mycelium_node.Lost) -> rpcbin.Fault {
     match e {
         .Off => rpcbin.Fault { status: 1, code: -32603, text: "the node is off" },
-        .Nobody { to } => hlanes.wrong("`$to` is not a node: give a key of 64 hex digits, or an address in 400::/7"),
-        .Ourselves => hlanes.wrong("this is the node of this machine itself"),
-        .TooLarge => hlanes.wrong("a message has at most 16 MiB"),
+        .Nobody { to } => hmycelium.wrong("`$to` is not a node: give a key of 64 hex digits, or an address in 400::/7"),
+        .Ourselves => hmycelium.wrong("this is the node of this machine itself"),
+        .TooLarge => hmycelium.wrong("a message has at most 16 MiB"),
         .TooMany => rpcbin.Fault { status: 1, code: -32603, text: "too many wait for an answer already" },
         .Late => rpcbin.Fault { status: 1, code: -32002, text: "no answer came in time" },
     }
 }
 
-priv fn status() -> Status needs { lanes.Node, hlanes.Desk } {
-    let i = lanes.Node.interface()
+priv fn status() -> Status needs { mycelium_node.Node, hmycelium.Desk } {
+    let i = mycelium_node.Node.interface()
     let out = Status { on: false, peers: 0, nodes: 0, trouble: "", interface: i.name.clone(), interface_up: i.up, interface_trouble: i.trouble.clone() }
-    let .Some(me) = lanes.Node.who() else { if hlanes.Desk.settings().on { out.trouble = "the node could not be switched on" }; return out }
+    let .Some(me) = mycelium_node.Node.who() else { if hmycelium.Desk.settings().on { out.trouble = "the node could not be switched on" }; return out }
     out.on = true
     out.key = .Some(me.key.text())
     out.address = .Some(me.address.text())
     out.home = .Some(me.home.text())
-    let port = lanes.Node.port()
+    let port = mycelium_node.Node.port()
     if port != 0 { out.port = .Some(port) }
-    for p in lanes.Node.peers() { if p.health == .Up { out.peers += 1 } }
-    for r in lanes.Node.ways().all { if r.chosen { out.nodes += 1 } }
+    for p in mycelium_node.Node.peers() { if p.health == .Up { out.peers += 1 } }
+    for r in mycelium_node.Node.ways().all { if r.chosen { out.nodes += 1 } }
     out.trouble = if port == 0 { "nobody can link to this node: its port is taken" } else if out.peers == 0 { "no link is up yet" } else { "" }
     out
 }
 
-priv fn bytes_in(text: str) -> Vec<u8> fails { rpcbin.Fault } { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { _ => fail hlanes.wrong("payload: this is not base64") } }
+priv fn bytes_in(text: str) -> Vec<u8> fails { rpcbin.Fault } { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { _ => fail hmycelium.wrong("payload: this is not base64") } }
 priv fn text_of(b: [u8]) -> str { std.enc.base64_str(b, .Standard) }
 
-pub layer NetworkApi.Live: NetworkApi needs { lanes.Node, hlanes.Desk, std.sys.Clock } {
+pub layer NetworkApi.Live: NetworkApi needs { mycelium_node.Node, hmycelium.Desk, std.sys.Clock } {
     fn status_get() -> Status fails { rpcbin.Fault } { status() }
-    fn settings_get() -> Settings fails { rpcbin.Fault } { hlanes.Desk.settings() }
+    fn settings_get() -> Settings fails { rpcbin.Fault } { hmycelium.Desk.settings() }
     fn settings_set(settings: Settings) -> Status fails { rpcbin.Fault } {
-        let trouble = hlanes.Desk.change(settings)?
+        let trouble = hmycelium.Desk.change(settings)?
         let s = status()
         if !trouble.is_empty() { s.trouble = trouble }
         s
     }
     fn peer_add(endpoint: str) -> Settings fails { rpcbin.Fault } {
-        let s = hlanes.Desk.settings()
-        if !s.peers.contains(endpoint) { s.peers.push(endpoint.clone()); let _ = hlanes.Desk.change(s)? }
+        let s = hmycelium.Desk.settings()
+        if !s.peers.contains(endpoint) { s.peers.push(endpoint.clone()); let _ = hmycelium.Desk.change(s)? }
         s
     }
     fn peer_remove(endpoint: str) -> Settings fails { rpcbin.Fault } {
-        let s = hlanes.Desk.settings()
+        let s = hmycelium.Desk.settings()
         if !s.peers.contains(endpoint) { fail rpcbin.Fault { status: 1, code: -32002, text: "`$endpoint` is not one of the peers" } }
         s.peers.retain() { p => p != endpoint }
-        let _ = hlanes.Desk.change(s)?
+        let _ = hmycelium.Desk.change(s)?
         s
     }
     fn peer_list() -> Vec<Peer> fails { rpcbin.Fault } {
         [Peer {
             name: p.name.clone(), kind: match p.kind { .Static => .Configured, .Discovered => .Discovered, .Inbound => .Inbound }, state: match p.health { .Up => .Up, .Trying => .Trying, .Down => .Down },
-            sent: p.sent, received: p.got, cost: if p.cost == lanes.FAR { .None } else { .Some(p.cost) }, up_secs: p.up_secs,
-        } for p in lanes.Node.peers()]
+            sent: p.sent, received: p.got, cost: if p.cost == mycelium_node.FAR { .None } else { .Some(p.cost) }, up_secs: p.up_secs,
+        } for p in mycelium_node.Node.peers()]
     }
     fn route_list() -> Routes fails { rpcbin.Fault } {
-        let w = lanes.Node.ways()
+        let w = mycelium_node.Node.ways()
         Routes { routes: [Route { home: r.subnet.text(), key: r.id.key().text(), over: r.over.clone(), metric: r.metric, link: r.link, chosen: r.chosen, ends_secs: r.ends_secs } for r in w.all], asked: [s.text() for s in w.asked] }
     }
     fn traffic_get() -> Traffic fails { rpcbin.Fault } {
-        let t = lanes.Node.traffic()
-        let i = lanes.Node.interface()
+        let t = mycelium_node.Node.traffic()
+        let i = mycelium_node.Node.interface()
         Traffic {
             sent: t.all.sent, received: t.all.received, answers: t.all.answers, unanswered: t.all.lost, bytes_out: t.all.bytes_out, bytes_in: t.all.bytes_in, answer_us: t.half_us, waiting: t.ready.to_u32(),
             sent_again: t.again, passed: t.passed, dropped: t.dropped, lost: t.lost, refused: t.refused, ip_out: i.out, ip_in: i.came, ip_bytes_out: i.bytes_out, ip_bytes_in: i.bytes_in,
@@ -75,46 +75,48 @@ pub layer NetworkApi.Live: NetworkApi needs { lanes.Node, hlanes.Desk, std.sys.C
         }
     }
     fn address_owner(address: str) -> str fails { rpcbin.Fault } {
-        let who = lanes.address_to(address) catch { e => fail fault(e) }
-        if lanes.Node.who() is .Some(me) { if me.home.has(who) { return me.key.text() } } else { fail fault(.Off) }
+        let who = mycelium_node.address_to(address) catch { e => fail fault(e) }
+        if mycelium_node.Node.who() is .Some(me) { if me.home.has(who) { return me.key.text() } } else { fail fault(.Off) }
         // The network is asked, and may take a moment to answer.
         for _ in 0..50 {
-            if lanes.Node.owner(who) is .Some(k) { return k.text() }
+            if mycelium_node.Node.owner(who) is .Some(k) { return k.text() }
             std.sys.Clock.sleep(std.time.millis(100))
         }
         fail rpcbin.Fault { status: 1, code: -32002, text: "no node answered for ${who.text()}" }
     }
     fn ping(ping: Ping) -> PingResult fails { rpcbin.Fault } {
-        if ping.bytes > PING_MOST { fail hlanes.wrong("bytes: at most $PING_MOST") }
+        if ping.bytes > PING_MOST { fail hmycelium.wrong("bytes: at most $PING_MOST") }
         let data: Vec<u8> = Vec.filled(ping.bytes.to_u64(), 0u8)
-        for i in 0..data.len() { data[i] = (i * 31 + i / 256).trunc_u8() }
+        for i in 0..data.len() { data[i] = (i * 31 + i / 256 & 255).to_u8() }
         let from = std.sys.Clock.now()
-        let back = lanes.ask(ping.to, hlanes.PING, data, std.num.min(ping.wait_secs, WAIT_MOST).to_u64()) catch { e => fail fault(e) }
+        let back = mycelium_node.ask(ping.to, hmycelium.PING, data, std.num.min(ping.wait_secs, WAIT_MOST).to_u64()) catch { e => fail fault(e) }
         let us = (std.sys.Clock.now() - from) / 1000
-        if back != data { fail hlanes.broken("other bytes came back than went there") }
+        if back != data { fail hmycelium.broken("other bytes came back than went there") }
         PingResult { bytes: ping.bytes, us }
     }
     fn message_send(message: MessageSend) -> MessageSent fails { rpcbin.Fault } {
-        if message.topic.is_empty() || message.topic.len() > 255 { fail hlanes.wrong("topic: 1 to 255 bytes") }
-        let (id, answer) = lanes.send_tracked(message.to, message.topic, bytes_in(message.payload)?, message.for_secs.to_u64(), std.num.min(message.wait_secs, WAIT_MOST).to_u64()) catch { e => fail fault(e) }
-        MessageSent { id: lanes.letter_id(id), answer: if answer is .Some(b) { .Some(text_of(b)) } else { .None } }
+        if message.topic.is_empty() || message.topic.len() > 255 { fail hmycelium.wrong("topic: 1 to 255 bytes") }
+        let payload = bytes_in(message.payload)?
+        let (id, answer) = mycelium_node.send_tracked(message.to, message.topic, payload, message.for_secs.to_u64(), std.num.min(message.wait_secs, WAIT_MOST).to_u64()) catch { e => fail fault(e) }
+        MessageSent { id: mycelium_node.letter_id(id), answer: if answer is .Some(b) { .Some(text_of(b)) } else { .None } }
     }
     fn message_next(ask: MessageAsk) -> Vec<Message> fails { rpcbin.Fault } {
-        if ask.topic.is_empty() { fail hlanes.wrong("topic: it is empty") }
-        let got = lanes.next_letter(ask.topic, std.num.min(ask.wait_secs, WAIT_MOST).to_u64()) catch { e => fail fault(e) }
+        if ask.topic.is_empty() { fail hmycelium.wrong("topic: it is empty") }
+        let got = mycelium_node.next_letter(ask.topic, std.num.min(ask.wait_secs, WAIT_MOST).to_u64()) catch { e => fail fault(e) }
         let .Some(a) = got else { return [] }
-        [Message { id: lanes.letter_id(a.id), key: a.from.text(), address: a.ip.text(), topic: a.topic.clone(), payload: text_of(a.payload) }]
+        [Message { id: mycelium_node.letter_id(a.id), key: a.from.text(), address: a.ip.text(), topic: a.topic.clone(), payload: text_of(a.payload) }]
     }
     fn message_reply(reply: MessageReply) -> bool fails { rpcbin.Fault } {
-        let .Some(id) = lanes.id_in(reply.id) else { fail hlanes.wrong("id: this is not the id of a message") }
-        let to = lanes.address_to(reply.to) catch { e => fail fault(e) }
-        lanes.reply(id, to, bytes_in(reply.payload)?) catch { e => fail fault(e) }
+        let .Some(id) = mycelium_node.id_in(reply.id) else { fail hmycelium.wrong("id: this is not the id of a message") }
+        let to = mycelium_node.address_to(reply.to) catch { e => fail fault(e) }
+        let payload = bytes_in(reply.payload)?
+        mycelium_node.reply(id, to, payload) catch { e => fail fault(e) }
         true
     }
     fn message_state(message: MessageAbout) -> MessageProgress fails { rpcbin.Fault } {
-        let .Some(id) = lanes.id_in(message.id) else { fail hlanes.wrong("id: this is not the id of a message") }
-        let to = lanes.address_to(message.to) catch { e => fail fault(e) }
-        let .Some(f) = lanes.Node.fate(id, to) else { fail rpcbin.Fault { status: 1, code: -32002, text: "this message is not known (any more)" } }
+        let .Some(id) = mycelium_node.id_in(message.id) else { fail hmycelium.wrong("id: this is not the id of a message") }
+        let to = mycelium_node.address_to(message.to) catch { e => fail fault(e) }
+        let .Some(f) = mycelium_node.Node.fate(id, to) else { fail rpcbin.Fault { status: 1, code: -32002, text: "this message is not known (any more)" } }
         match f.stage { .Pending | .Sending => .Sending, .Received => .Received, .Read => .Read, .Aborted => .Failed }
     }
 }

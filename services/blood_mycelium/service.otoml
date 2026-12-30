@@ -1,14 +1,14 @@
 O:
 format      = "hero.service/1"
-name        = "blood_lanes"
-title       = "Lanes"
+name        = "blood_mycelium"
+title       = "Mycelium"
 line        = "Joins machines in one encrypted network"
 description = "Every machine gets an IPv6 address of its own that belongs to its key. Machines find the way to each other, also over others, and nobody between can read what they send. With a network interface for all programs, and messages for those that want no more."
 status      = "construction"
 tags        = []
 
 [[programs]]
-name = "hlanes"
+name = "hmycelium"
 kind = "daemon"
 dir  = "server"
 line = "The node (--server) and the command line."

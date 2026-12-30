@@ -1,6 +1,6 @@
 /// Messages between nodes, of any size up to 16 MiB: cut into packets, sent again until the other one has them, and put
 /// together there. Every packet is as the message layer of Mycelium has it. How it is sealed: see packets.blood.
-namespace lanes
+namespace mycelium_node
 
 pub const LETTER_MOST: u64 = 16777216
 priv const INIT: u16 = 0x8000

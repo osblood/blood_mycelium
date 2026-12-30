@@ -1,9 +1,9 @@
 /// A node of the network between machines: its links, its ways, messages, and the TUN interface. Without a program around it.
 Package {
-    name: "lanes"
+    name: "mycelium_node"
     // AES-256-GCM and X25519 are those of OpenSSL 3. On macOS its headers and library stand in openssl/: see the manual.
     ffi: Ffi {
-        symbols: ["lanes_*"]
+        symbols: ["mycelium_*"]
         common: Link { c_sources: ["wires.c", "tun.c"], libs: ["crypto"] }
         macos: Link { include_dirs: ["openssl/include"], lib_dirs: ["openssl/lib"] }
     }
