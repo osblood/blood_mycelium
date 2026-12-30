@@ -1,0 +1,157 @@
+/// Tests of routes.blood.
+namespace lanes
+
+// Nodes that are joined in memory.
+
+priv fn node_at(n: u64) -> Mesh { new_mesh(RouterId { a: n * 0x1111111111111111, b: n, c: 3, d: 4, run: n }, std.crypto.SipKey.from_bytes([7u8; 16]), 0) }
+/// Joins two of them. The number of a link is one more than the place of the node it goes to.
+priv fn join(mut all: Vec<Mesh>, a: u64, b: u64, now: i64) {
+    link_up(mut all[a], b + 1, Link { name: "to $b" }, now)
+    link_up(mut all[b], a + 1, Link { name: "to $a" }, now)
+}
+/// Brings what each one said to the other, until all is quiet.
+priv fn talk(mut all: Vec<Mesh>, now: i64) -> u64 {
+    let n: u64 = 0
+    let more = true
+    while more {
+        more = false
+        for i in 0..all.len() {
+            for p in all[i].links.keys() {
+                let bytes = std.bytes.Bytes.new()
+                let _ = all[i].links.modify(p) { mut l => bytes = std.mem.take(mut l.out) }
+                let at: u64 = 0
+                loop {
+                    match read_frame(bytes.view_of(), at) {
+                        .Control { size, tlv } => { at += size; n += 1; more = true; if all[p - 1].links.contains(i + 1) { on_tlv(mut all[p - 1], i + 1, tlv, now) } }
+                        .Data { size, .. } | .Skip { size } => at += size,
+                        _ => break,
+                    }
+                }
+            }
+        }
+    }
+    n
+}
+priv fn four_nodes() -> Vec<Mesh> { [node_at(n) for n in 1u64..5] }
+priv fn next_to(mut m: Mesh, a: Address, now: i64) -> Option<u64> { if route_to(mut m, a, now) is .Over { peer, .. } { .Some(peer - 1) } else { .None } }
+
+test "two nodes that are joined know each other at once" {
+    let all = four_nodes()
+    join(mut all, 0, 1, 0)
+    let _ = talk(mut all, 1000)
+    let (a, b) = (all[0].me, all[1].me)
+    assert (next_to(mut all[0], b, 1000) ?? 9) == 1
+    assert (next_to(mut all[1], a, 1000) ?? 9) == 0
+    assert owner_of(all[0], b) is .Some(k) && k == all[1].id.key()
+    // The first answer gives the cost of the link; it does not stay at that of an unknown one.
+    assert cost_of(all[0], 2) < 20
+}
+
+test "a way over others, and another one when it breaks" {
+    let all = four_nodes()
+    join(mut all, 0, 1, 0)
+    join(mut all, 1, 2, 0)
+    join(mut all, 0, 3, 0)
+    join(mut all, 3, 2, 0)
+    let _ = talk(mut all, 1000)
+    let c = all[2].me
+    let first = next_to(mut all[0], c, 1000) ?? 9
+    assert first == 1 || first == 3
+    // The neighbour on the way is gone: the other one takes over in the same moment.
+    links_down(mut all[0], [first + 1], 2000)
+    links_down(mut all[first], [1], 2000)
+    let _ = talk(mut all, 2000)
+    assert (next_to(mut all[0], c, 2000) ?? 9) == 4 - first
+    // The last one too: nobody is left to ask.
+    links_down(mut all[0], [5 - first], 3000)
+    assert route_to(mut all[0], c, 3000) is .Nobody
+    // And back.
+    join(mut all, 0, 1, 20 * SEC)
+    let _ = route_to(mut all[0], c, 20 * SEC)
+    let _ = talk(mut all, 20 * SEC)
+    assert (next_to(mut all[0], c, 20 * SEC) ?? 9) == 1
+}
+
+test "a link of its own is taken as soon as there is one" {
+    let all = four_nodes()
+    join(mut all, 0, 1, 0)
+    join(mut all, 1, 2, 0)
+    let _ = talk(mut all, 1000)
+    let c = all[2].me
+    assert (next_to(mut all[0], c, 1000) ?? 9) == 1
+    join(mut all, 0, 2, 5 * SEC)
+    let _ = talk(mut all, 5 * SEC)
+    for s in 6i64..40 { for i in 0u64..3 { tick(mut all[i], s * SEC) }; let _ = talk(mut all, s * SEC) }
+    assert (next_to(mut all[0], c, 40 * SEC) ?? 9) == 2
+}
+
+test "nodes that are quiet are dropped, and those that talk stay" {
+    let all = four_nodes()
+    join(mut all, 0, 1, 0)
+    join(mut all, 0, 2, 0)
+    let gone: Vec<u64> = []
+    for s in 0i64..700 {
+        for i in 0u64..2 { tick(mut all[i], s * SEC) }
+        if !all[0].dead.is_empty() { gone = std.mem.take(mut all[0].dead); links_down(mut all[0], gone, s * SEC) }
+        // The third one hears nothing and says nothing.
+        let _ = all[0].links.modify(3) { mut l => l.out.clear() }
+        all[2].links.clear()
+        let _ = talk(mut all, s * SEC)
+    }
+    assert gone == [3u64]
+    assert all[0].links.contains(2)
+    let b = all[1].me
+    assert (next_to(mut all[0], b, 700 * SEC) ?? 9) == 1
+}
+
+test "nobody can take the subnet of another one" {
+    let all = four_nodes()
+    join(mut all, 0, 1, 0)
+    let _ = talk(mut all, 0)
+    let other = all[2]
+    let (subnet, id, liar) = (other.home, other.id, all[1].id)
+    on_tlv(mut all[0], 2, .Update { subnet, interval: 30000, seqno: 1, metric: 0, id: liar }, 0)
+    assert owner_of(all[0], subnet.address()) is .None
+    on_tlv(mut all[0], 2, .Update { subnet, interval: 30000, seqno: 1, metric: 0, id }, 0)
+    assert owner_of(all[0], subnet.address()) is .Some(_)
+    // Nor ours.
+    let home = all[0].home
+    on_tlv(mut all[0], 2, .Update { subnet: home, interval: 30000, seqno: 9, metric: 0, id }, 0)
+    let me = all[0].me
+    assert route_to(mut all[0], me, 0) is .Here
+}
+
+test "a way that is asked for comes, and one that nobody knows ends" {
+    let all = four_nodes()
+    join(mut all, 0, 1, 0)
+    let _ = talk(mut all, 0)
+    let c = all[2].me
+    assert route_to(mut all[0], c, 0) is .Asked
+    park(mut all[0], Parcel { src: all[0].me, dst: c, hops: 64, sealed: true, bytes: [1u8] })
+    let _ = talk(mut all, 0)
+    join(mut all, 1, 2, 2 * SEC)
+    let _ = talk(mut all, 2 * SEC)
+    assert (next_to(mut all[0], c, 2 * SEC) ?? 9) == 1
+    let s = all[0].open.pop() ?? Subnet {}
+    assert s.has(c) && parcels_for(mut all[0], s).len() == 1 && all[0].parcels == 0
+    let d = all[3].me
+    assert route_to(mut all[0], d, 3 * SEC) is .Asked
+    park(mut all[0], Parcel { src: all[0].me, dst: d, hops: 64, sealed: true, bytes: [1u8] })
+    tick(mut all[0], 30 * SEC)
+    assert all[0].parcels == 0
+}
+
+test "the table keeps its count" {
+    let all = four_nodes()
+    join(mut all, 0, 1, 0)
+    join(mut all, 1, 2, 0)
+    join(mut all, 2, 3, 0)
+    for s in 0i64..60 { for i in 0u64..4 { tick(mut all[i], s * SEC) }; let _ = talk(mut all, s * SEC) }
+    links_down(mut all[1], [3], 60 * SEC)
+    links_down(mut all[2], [2], 60 * SEC)
+    for s in 60i64..100 { for i in 0u64..4 { tick(mut all[i], s * SEC) }; let _ = talk(mut all, s * SEC) }
+    for i in 0u64..4 { let n: u64 = 0; for x in all[i].lengths { n += x.to_u64() }; assert n == all[i].table.len() }
+    let (c, d) = (all[2].me, all[3].me)
+    assert next_to(mut all[0], c, 100 * SEC) is .None
+    assert (next_to(mut all[2], d, 100 * SEC) ?? 9) == 3
+}

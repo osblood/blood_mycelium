@@ -1,0 +1,17 @@
+/// Tests of count.blood.
+namespace lanes
+
+test "times and minutes" {
+    for us in [0u64, 5, 15, 16, 100, 999, 12345, 4000000] { let t = time_of(bucket_of(us)); assert t <= us + us / 8 + 1 && t + t / 8 + 1 >= us }
+    let c = Count { wall: 60 }
+    let k = Key { a: 1 }
+    for i in 1u64..101 { c.sent(k, 10, false); c.answered(k, i * 1000) }
+    let half = c.within(500) ?? 0
+    assert half > 45000 && half < 55000
+    let most = c.within(990) ?? 0
+    assert most > 90000 && most < 110000
+    c.wall = 60 * 100
+    c.unanswered(k)
+    assert c.minutes.len() == 2 && c.minutes[0].sent == 100 && c.minutes[1].lost == 1
+    assert c.all.sent == 100 && (c.nodes.get_cloned(k) ?? With {}).answers == 100
+}

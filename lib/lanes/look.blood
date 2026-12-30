@@ -1,0 +1,95 @@
+/// How the node is, for people and programs that ask: plain values, made in one moment.
+namespace lanes
+
+@derive(std.Copy, std.Eq) pub enum Health { Up, Trying, Down }
+
+/// A neighbour, or one that should be.
+pub struct Peer { pub host: str = "", pub port: u16 = 0, pub name: str = "", pub kind: Kind, pub health: Health, pub sent: u64 = 0, pub got: u64 = 0, pub known_secs: u64 = 0, pub up_secs: Option<u64> = .None, pub cost: u16 = FAR }
+
+/// One way to a node. `best`: the lowest cost with which it was ever told on, and its number; a way that is worse is not used.
+pub struct WayTo { pub subnet: Subnet, pub id: RouterId, pub over: str, pub metric: u16, pub link: u16, pub seqno: u16, pub chosen: bool, pub good: bool, pub best: Option<(u16, u16)>, pub ends_secs: u64, pub age_secs: u64 }
+/// A request for a newer number that is under way. `by_us`: this node wants to know it itself.
+pub struct Request { pub subnet: Subnet, pub key: Key, pub seqno: u16, pub by_us: bool, pub sources: u64, pub targets: u64, pub age_secs: u64, pub last_secs: u64, pub left: u8, pub given_up_secs: Option<u64> }
+/// `asked`: nets for which a way is looked for now.
+pub struct Ways { pub all: Vec<WayTo> = [], pub asked: Vec<Subnet> = [], pub requests: Vec<Request> = [] }
+
+/// Messages with one other node, and the way they take now. `cost` 65535: there is none.
+pub struct Talk { pub key: Key, pub with: With, pub next: bool = false, pub over: str = "", pub cost: u16 = FAR }
+pub struct Traffic {
+    pub since: i64 = 0, pub all: With = With {}, pub half_us: u64 = 0, pub most_us: u64 = 0, pub nearly_all_us: u64 = 0,
+    pub waiting: u64 = 0, pub sending: u64 = 0, pub ready: u64 = 0,
+    pub again: u64 = 0, pub passed: u64 = 0, pub unread: u64 = 0, pub dropped: u64 = 0, pub lost: u64 = 0, pub refused: u64 = 0,
+    /// The last hour, oldest first; and the hundred nodes with most messages, busiest first.
+    pub minutes: Vec<Minute> = [], pub talks: Vec<Talk> = [],
+}
+/// The TUN interface, and what went over it. `name` is empty when none is wanted.
+pub struct Interface { pub name: str = "", pub up: bool = false, pub trouble: str = "", pub out: u64 = 0, pub came: u64 = 0, pub bytes_out: u64 = 0, pub bytes_in: u64 = 0, pub lost: u64 = 0 }
+
+priv fn secs(us: i64) -> u64 { if us > 0 { (us / SEC).to_u64() } else { 0 } }
+/// The average, rounded down; 0 of nothing.
+pub fn mean(sum: u64, n: u64) -> u64 { if n == 0 { 0 } else { sum / n } }
+
+pub fn peers_of(a: State, now: i64) -> Vec<Peer> {
+    if !a.on { return [] }
+    let out: Vec<Peer> = []
+    a.targets.for_each() { name, t =>
+        let (sent, got, cost): (u64, u64, u16) = if a.m.links.get_view(t.peer) is .Some(l) { (l.sent, l.got, l.cost()) } else { (0, 0, FAR) }
+        out.push(Peer {
+            host: t.host.clone(), port: t.port, name: name.clone(), kind: t.kind, health: if t.up { .Up } else if t.peer != 0 { .Trying } else { .Down }, sent: t.tx + sent, got: t.rx + got, cost,
+            known_secs: secs(now - t.found), up_secs: if t.up { .Some(secs(now - t.since)) } else { .None },
+        })
+    }
+    a.m.links.for_each() { _, l => if l.kind == .Inbound { out.push(Peer { name: l.name.clone(), kind: .Inbound, health: .Up, sent: l.sent, got: l.got, cost: l.cost(), known_secs: secs(now - l.since), up_secs: .Some(secs(now - l.since)) }) } }
+    out
+}
+
+priv fn over(a: State, peer: u64) -> (str, u16) { if a.m.links.get_view(peer) is .Some(l) { (l.name.clone(), l.cost()) } else { ("", FAR) } }
+
+pub fn ways_of(a: State, now: i64) -> Ways {
+    if !a.on { return Ways {} }
+    let out = Ways {}
+    a.m.table.for_each() { subnet, d =>
+        if d.ways.is_empty() && d.asked > now { out.asked.push(subnet) }
+        for w in d.ways {
+            let (name, link) = over(a, w.peer)
+            let best: Option<(u16, u16)> = if a.m.sources.get_view(Source { subnet, id: w.id }) is .Some(r) { .Some((r.metric, r.seqno)) } else { .None }
+            let good = if best is .Some((metric, seqno)) { is_newer(w.seqno, seqno) || w.seqno == seqno && w.metric <= metric } else { true }
+            out.all.push(WayTo { subnet, id: w.id, over: name, metric: w.metric, link, seqno: w.seqno, chosen: w.chosen, good, best, ends_secs: secs(w.until - now), age_secs: secs(now - w.seen) })
+        }
+    }
+    a.m.renewals.for_each() { k, r =>
+        out.requests.push(Request {
+            subnet: k.subnet, key: k.id.key(), seqno: k.seqno, by_us: r.sources.is_empty(), sources: r.sources.len(), targets: r.targets.len(), age_secs: secs(now - r.first), last_secs: secs(now - r.last), left: r.left,
+            given_up_secs: if r.given_up != 0 { .Some(secs(now - r.given_up)) } else { .None },
+        })
+    }
+    out.asked.sort_by() { x, y => std.text.cmp(x.text(), y.text()) }
+    out.all.sort_by() { x, y => if x.subnet != y.subnet { std.text.cmp(x.subnet.text(), y.subnet.text()) } else if x.chosen == y.chosen { .Equal } else if x.chosen { .Less } else { .Greater } }
+    out
+}
+
+pub fn traffic_of(a: State) -> Traffic {
+    let c = a.c.count
+    let dropped: u64 = 0
+    a.m.links.for_each() { _, l => dropped += l.dropped }
+    let out = Traffic {
+        since: c.since, all: c.all, half_us: c.within(500) ?? 0, most_us: c.within(900) ?? 0, nearly_all_us: c.within(990) ?? 0,
+        waiting: a.asked.len(), sending: a.c.going.len(), ready: a.c.ready.len(), again: c.again, passed: c.passed, unread: c.unread, dropped, lost: c.lost, refused: c.refused,
+        minutes: [m for m in c.minutes if m.at * 60 > c.wall - 3600],
+    }
+    c.nodes.for_each() { k, w =>
+        let way: Option<Way> = if match_of(a.m, address_of(k)) is .Some(s) { if a.m.table.get_view(s) is .Some(d) { d.chosen() } else { .None } } else { .None }
+        let t = Talk { key: k, with: w }
+        if way is .Some(x) { let (name, link) = over(a, x.peer); t.over = name; t.next = x.metric == 0; t.cost = plus(x.metric, link) }
+        out.talks.push(t)
+    }
+    out.talks.sort_by() { x, y => let (n, k) = (x.with.sent + x.with.received, y.with.sent + y.with.received); if n > k { .Less } else if n < k { .Greater } else { .Equal } }
+    if out.talks.len() > 100 { out.talks.truncate(100) }
+    out
+}
+
+pub fn interface_of(a: State) -> Interface {
+    let c = a.c.count
+    let name: str = if a.settings.tun is .Some(t) { t.name.clone() } else { "" }
+    Interface { name, up: a.c.p.tun >= 0, trouble: a.tun_trouble.clone(), out: c.ip_out, came: c.ip_in, bytes_out: c.ip_bytes_out, bytes_in: c.ip_bytes_in, lost: c.ip_lost }
+}

@@ -1,0 +1,121 @@
+/// Tests of letters.blood.
+namespace lanes
+
+// Two nodes that are joined in memory.
+
+priv struct Pair { priv m: Vec<Mesh>, priv c: Vec<Letters>, priv lose: u64 = 0, priv n: u64 = 0 }
+priv fn seeds(n: u8) -> Vec<u8> { Vec.filled(32, n) }
+priv fn pair() -> Pair needs { Wires } {
+    let sip = std.crypto.SipKey.from_bytes([3u8; 16])
+    let p = Pair { m: [], c: [] }
+    for n in [1u8, 2] {
+        let k = key_at(public_of(seeds(n)) ?? seeds(0), 0)
+        p.m.push(new_mesh(RouterId { a: k.a, b: k.b, c: k.c, d: k.d, run: 5 }, sip, 1))
+        p.c.push(new_letters(seeds(n), sip, 1))
+    }
+    link_up(mut p.m[0], 1, Link { name: "b" }, 1)
+    link_up(mut p.m[1], 1, Link { name: "a" }, 1)
+    p
+}
+/// Brings all that is under way, except each `lose`th packet with data.
+priv fn carry(mut p: Pair, now: i64) needs { Wires } {
+    let more = true
+    while more {
+        more = false
+        for i in 0u64..2 {
+            let bytes = std.bytes.Bytes.new()
+            let _ = p.m[i].links.modify(1) { mut l => bytes = std.mem.take(mut l.out) }
+            let at: u64 = 0
+            loop {
+                match read_frame(bytes.view_of(), at) {
+                    .Control { size, tlv } => { at += size; more = true; on_tlv(mut p.m[1 - i], 1, tlv, now) }
+                    .Data { size, src, dst, hops, from, to } => {
+                        at += size
+                        more = true
+                        p.n += 1
+                        if p.lose > 0 && p.n % p.lose == 0 { continue }
+                        on_data(mut p.m[1 - i], mut p.c[1 - i], src, dst, hops, bytes.view_of()[from..to], now)
+                    }
+                    .Skip { size } => at += size,
+                    _ => break,
+                }
+            }
+            let_go(mut p.m[i], mut p.c[i], now)
+        }
+    }
+}
+priv fn sample(n: u64) -> Vec<u8> { let out: Vec<u8> = Vec.with_capacity(n); for i in 0..n { out.push((i * 7 + i / 251 & 255).to_u8()) }; out }
+priv fn run_on(mut p: Pair, from: i64, secs: i64) needs { Wires } { for t in from * 50..(from + secs) * 50 { let now = t * 20000; for i in 0u64..2 { letters_tick(mut p.m[i], mut p.c[i], now) }; carry(mut p, now) } }
+
+test "messages of all sizes come over whole, and answers find who waits" {
+    provide { Wires } {
+        let p = pair()
+        let to = p.m[1].me
+        let back = p.m[0].me
+        // Before there is a way, the first one waits.
+        for size in [0u64, 1, 1371, 1372, 1373, 1300, 2600, 65536, 1000000] {
+            let k = LetterKey { id: size + 77, who: to }
+            assert take_letter(mut p.m[1], mut p.c[1], "hero.rpc", false, 1000) is .None
+            p.c[0].waits.insert(k, (size, 1000, 60 * SEC))
+            send_letter(mut p.m[0], mut p.c[0], k, std.bytes.of_str("hero.rpc"), sample(size), 10 * SEC, true, 0, 1000)
+            carry(mut p, 1000)
+            let got = take_letter(mut p.m[1], mut p.c[1], "hero.rpc", true, 1000)
+            assert got is .Some(_)
+            if got is .Some(a) {
+                assert a.id == size + 77 && a.payload == sample(size) && a.from == p.m[0].id.key() && a.ip == back
+                send_letter(mut p.m[1], mut p.c[1], LetterKey { id: a.id, who: a.ip, reply: true }, [], sample(size / 2), 10 * SEC, false, 0, 1000)
+            }
+            carry(mut p, 2000)
+            assert (p.c[0].answers.remove(size) ?? [1u8, 2, 3]) == sample(size / 2)
+            assert fate_of(p.c[0], k, 2000, 0) is .Some(f) && f.stage == .Read
+        }
+        assert p.c[0].going.is_empty() && p.c[1].going.is_empty() && p.c[1].coming_bytes == 0 && p.c[1].ready_bytes == 0
+        assert p.c[0].count.all.answers == 9 && p.c[1].count.all.received == 9 && p.c[0].count.again == 0
+        for i in 0u64..2 { close_keys(mut p.c[i].p) }
+    }
+}
+
+test "what is lost on the way is sent again, and comes once" {
+    provide { Wires } {
+        let p = pair()
+        carry(mut p, 1000)
+        let to = p.m[1].me
+        p.lose = 5
+        let _ = take_letter(mut p.m[1], mut p.c[1], "x", false, 1000)
+        for i in 0u64..20 { send_letter(mut p.m[0], mut p.c[0], LetterKey { id: i, who: to }, std.bytes.of_str("x"), sample(i * 5000), 60 * SEC, false, 0, 1000) }
+        run_on(mut p, 1, 30)
+        let seen: Vec<u64> = []
+        while take_letter(mut p.m[1], mut p.c[1], "x", false, 31 * SEC) is .Some(a) { assert a.payload == sample(a.id * 5000); seen.push(a.id) }
+        seen.sort()
+        assert seen == [i for i in 0u64..20]
+        assert p.c[0].count.again > 0 && p.c[0].going.is_empty()
+        for i in 0u64..2 { close_keys(mut p.c[i].p) }
+    }
+}
+
+test "a topic that nobody asked for is not taken, and a message without an answer ends" {
+    provide { Wires } {
+        let p = pair()
+        carry(mut p, 1000)
+        let k = LetterKey { id: 1, who: p.m[1].me }
+        send_letter(mut p.m[0], mut p.c[0], k, std.bytes.of_str("other"), sample(10), 3 * SEC, true, 0, 1000)
+        run_on(mut p, 1, 6)
+        assert p.c[1].ready.is_empty() && p.c[1].count.refused > 0
+        assert fate_of(p.c[0], k, 7 * SEC, 0) is .Some(f) && f.stage == .Aborted
+        for i in 0u64..2 { close_keys(mut p.c[i].p) }
+    }
+}
+
+test "a packet that somebody changed is not read" {
+    provide { Wires } {
+        let p = pair()
+        carry(mut p, 1000)
+        let _ = take_letter(mut p.m[1], mut p.c[1], "x", false, 1000)
+        let to = p.m[1].me
+        send_letter(mut p.m[0], mut p.c[0], LetterKey { id: 1, who: to }, std.bytes.of_str("x"), sample(10), 3 * SEC, false, 0, 1000)
+        let _ = p.m[0].links.modify(1) { mut l => let at = l.out.len() - 40; l.out.set(at, l.out.byte(at) ^ 1) }
+        carry(mut p, 1000)
+        assert p.c[1].ready.is_empty() && p.c[1].count.unread == 1
+        for i in 0u64..2 { close_keys(mut p.c[i].p) }
+    }
+}

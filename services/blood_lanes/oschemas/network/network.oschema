@@ -1,0 +1,172 @@
+# blood_lanes.network — the node of this machine in the network between machines
+
+# What the node is told to do. It is kept, and used at each start
+Settings = {
+  on:        bool   # false = no links, no interface
+  port:      u16    # TCP port for links; 0 = the node takes one
+  peers:     [str]  # nodes to link to, such as tcp://1.2.3.4:9651; one of them is enough to reach all
+  discovery: bool   # finds nodes on the own network by itself
+  interface: str    # name of the TUN interface; "" = none: then there are only messages
+  net:       str    # which addresses go over the interface, such as 400::/7; "" = only the own /64
+  topics:    [str]  # topics of messages that are always open; others are open while somebody reads them
+}
+
+# Who this node is, and whether all goes well
+Status = {
+  on:                bool  # it takes part in the network
+  key?:              str   # 64 hex digits, the name of the node; ?=off
+  address?:          str   # its IPv6 address in 400::/7; ?=off
+  home?:             str   # its own /64: all of it leads to this machine; ?=off
+  port?:             u16   # where others can link to it; ?=nowhere
+  peers:             u32   # links that are up
+  nodes:             u32   # other nodes that it knows a way to
+  trouble:           str   # "" = all goes well
+  interface:         str   # name of the TUN interface; "" = none wanted
+  interface_up:      bool  # packets go over it
+  interface_trouble: str   # what is wrong with it, or what to know; "" = nothing
+}
+
+# configured = one of settings.peers, discovered = found on the own network, inbound = it came to us
+PeerKind = "configured" | "discovered" | "inbound"
+
+PeerState = "up" | "trying" | "down"
+
+# A neighbour, or one that should be
+Peer = {
+  name:       str        # its address and port
+  kind:       PeerKind   # how it was found
+  state:      PeerState  # state of the link
+  sent:       u64        # bytes
+  received:   u64        # bytes
+  cost?:      u16        # about the time there and back in ms; ?=no link
+  up_secs?:   u64        # so long the link is up; ?=no link
+}
+
+# One way to a node
+Route = {
+  home:       str   # the /64 it leads to
+  key:        str   # of the node there
+  over:       str   # the neighbour that is next
+  metric:     u16   # cost from that neighbour on; 65535 = it is no way any more
+  link:       u16   # cost to that neighbour
+  chosen:     bool  # packets take this one
+  ends_secs:  u64   # it ends then, unless it is told of again
+}
+
+Routes = {
+  routes:  [Route]
+  asked:   [str]   # nets for which a way is looked for now
+}
+
+# What went between this node and one other
+Talk = {
+  key:         str    # of the other node
+  over:        str    # the neighbour that messages go over; "" = no way now
+  sent:        u64    # messages of ours
+  received:    u64    # messages from there
+  answers:     u64    # answers that came
+  unanswered:  u64    # no answer in time
+  bytes_out:   u64
+  bytes_in:    u64
+}
+
+# Since the node was switched on
+Traffic = {
+  sent:             u64  # messages of ours
+  received:         u64  # messages of others
+  answers:          u64  # answers that came
+  unanswered:       u64  # no answer in time
+  bytes_out:        u64  # in messages
+  bytes_in:         u64  # in messages
+  answer_us:        u64  # half of the answers came within this; 0 = none yet
+  waiting:          u32  # messages that came and are not read yet
+  sent_again:       u64  # packets, because no receipt came
+  passed:           u64  # packets of others that went on over this node
+  dropped:          u64  # packets, because too much waited at a link
+  lost:             u64  # messages, because too much waited to be read
+  refused:          u64  # messages on a topic that nobody here reads
+  ip_out:           u64  # packets of the interface that this machine sent
+  ip_in:            u64  # packets that came for this machine
+  ip_bytes_out:     u64
+  ip_bytes_in:      u64
+  talks:            [Talk]  # busiest first, at most 100
+}
+
+# A test of the way to a node
+Ping = {
+  to:         str       # key or address of the node
+  bytes:      u32 = 64  # size of the message, at most 16 MiB
+  wait_secs:  u32 = 10
+}
+
+# How long it takes to a node and back
+PingResult = {
+  bytes:  u32  # so many went there, and came back
+  us:     u64  # microseconds
+}
+
+# A message to another node
+MessageSend = {
+  to:         str       # key or address of the node
+  topic:      str       # who reads this topic there gets it; at most 255 bytes
+  payload:    str       # base64; at most 16 MiB
+  for_secs:   u32 = 60  # so long it is tried
+  wait_secs:  u32 = 0   # so long an answer is awaited; 0 = none
+}
+
+MessageSent = {
+  id:       str  # 16 hex digits: ask message_state with it
+  answer?:  str  # base64; ?=none was awaited, or none came in time
+}
+
+# A message that came
+Message = {
+  id:       str  # 16 hex digits: needed for the answer
+  key:      str  # of the node that sent it; nobody can pretend to be another one
+  address:  str  # of that node
+  topic:    str
+  payload:  str  # base64
+}
+
+# What to read
+MessageAsk = {
+  topic:      str
+  wait_secs:  u32 = 0  # so long to wait when there is none, at most 300
+}
+
+# Which message of ours
+MessageAbout = {
+  id:  str
+  to:  str  # key or address where it went
+}
+
+MessageReply = {
+  id:       str  # of the message that is answered
+  to:       str  # key or address of who sent it
+  payload:  str  # base64
+}
+
+# sending = under way, received = it is there, read = somebody there took it, failed = given up
+MessageProgress = "sending" | "received" | "read" | "failed"
+
+service Network {
+  version:     "0.1.0"
+  description: "The node of this machine in the network between machines: links, ways, the interface, and messages."
+
+  status_get()                              -> Status                       @auth(public)          @readonly # who this node is, and what is wrong if anything
+  settings_get()                            -> Settings                     @auth("lanes.settings") @readonly # what the node was told to do
+  settings_set(settings: Settings)          -> Status                       @auth("lanes.settings")           # keep these and use them now; links go down and up again
+  peer_add(endpoint: str)                   -> Settings                     @auth("lanes.settings")           # link to this node now and at each start, such as tcp://1.2.3.4:9651
+  peer_remove(endpoint: str)                -> Settings                     @auth("lanes.settings")           # do not link to it any more
+
+  peer_list()                               -> [Peer]                       @auth("lanes.look")     @readonly # neighbours, and those that should be
+  route_list()                              -> Routes                       @auth("lanes.look")     @readonly # known ways to all other nodes
+  traffic_get()                             -> Traffic                      @auth("lanes.look")     @readonly # what was sent, came, and went wrong
+  address_owner(address: str)               -> str                          @auth("lanes.look")     @readonly # key of the node that has this address; asks the network when needed, up to 5 seconds
+  ping(ping: Ping)                          -> PingResult                   @auth("lanes.look")     @readonly # a message there and back; the other node must be one of blood_lanes
+
+  message_send(message: MessageSend)        -> MessageSent                  @auth("lanes.messages")           # send a message, and wait for its answer if asked
+  message_next(ask: MessageAsk)             -> [Message]                    @auth("lanes.messages")           # take the oldest message on a topic, or wait for one; [] = none came. Opens the topic for a while
+  message_reply(reply: MessageReply)        -> bool                         @auth("lanes.messages")           # answer a message
+  message_state(message: MessageAbout)      -> MessageProgress              @auth("lanes.messages") @readonly # how far a message of ours is; known for some minutes
+}

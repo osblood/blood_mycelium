@@ -1,0 +1,12 @@
+/// The one program of the service: the node as a daemon, and its command line.
+Package {
+    name: "hlanes"
+    entry: "hlanes.main"
+    // services/<name> in the program: gen/carried.c is made by `make gen`.
+    ffi: Ffi { symbols: ["hero_carried_*"], common: Link { c_sources: ["gen/carried.c"], include_dirs: ["gen"] } }
+    deps: [
+        Dep { name: "lanes", source: .Path { path: "../lib/lanes" }, caps: [.Net, .Clock], allow_ffi: true },
+        Dep { name: "rpcbin" },
+        Dep { name: "command_line" },
+    ]
+}

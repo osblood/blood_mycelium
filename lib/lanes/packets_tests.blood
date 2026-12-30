@@ -1,0 +1,176 @@
+/// Tests of packets.blood: three nodes in a row in memory, a - b - c, where a and c have an interface.
+namespace lanes
+
+priv struct Row { priv m: Vec<Mesh>, priv c: Vec<Letters>, priv machines: Vec<i32> = [] }
+
+/// The number of a link is one more than the place of the node it goes to.
+priv fn row() -> Row needs { Wires } {
+    let sip = std.crypto.SipKey.from_bytes([3u8; 16])
+    let r = Row { m: [], c: [] }
+    for n in [11u8, 12, 13] {
+        let k = key_at(public_of(seeds(n)) ?? seeds(0), 0)
+        r.m.push(new_mesh(RouterId { a: k.a, b: k.b, c: k.c, d: k.d, run: 5 }, sip, 1))
+        r.c.push(new_letters(seeds(n), sip, 1))
+        let two: Vec<u8> = Vec.filled(8, 0u8)
+        assert Wires.tun_pair(mut two) == 0
+        r.c[r.c.len() - 1].p.tun = std.bytes.load_u32_le(two, 0).to_i32()
+        r.machines.push(std.bytes.load_u32_le(two, 4).to_i32())
+    }
+    for (a, b) in [(0u64, 1u64), (1, 2)] {
+        link_up(mut r.m[a], b + 1, Link { name: "to $b" }, 1)
+        link_up(mut r.m[b], a + 1, Link { name: "to $a" }, 1)
+    }
+    r
+}
+priv fn put_away(mut r: Row) needs { Wires } { for i in 0u64..3 { close_keys(mut r.c[i].p); Wires.shut(r.c[i].p.tun); Wires.shut(r.machines[i]) } }
+
+priv fn bring(mut r: Row, now: i64) needs { Wires } {
+    let more = true
+    while more {
+        more = false
+        for i in 0u64..3 {
+            let_go(mut r.m[i], mut r.c[i], now)
+            for p in r.m[i].links.keys() {
+                let bytes = std.bytes.Bytes.new()
+                let _ = r.m[i].links.modify(p) { mut l => bytes = std.mem.take(mut l.out) }
+                let at: u64 = 0
+                loop {
+                    match read_frame(bytes.view_of(), at) {
+                        .Control { size, tlv } => { at += size; more = true; on_tlv(mut r.m[p - 1], i + 1, tlv, now) }
+                        .Data { size, src, dst, hops, from, to } => { at += size; more = true; on_data(mut r.m[p - 1], mut r.c[p - 1], src, dst, hops, bytes.view_of()[from..to], now) }
+                        .Skip { size } => at += size,
+                        _ => break,
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the machine of node `i` got from its interface.
+priv fn heard(r: Row, i: u64) -> Option<Vec<u8>> needs { Wires } {
+    let b: Vec<u8> = Vec.filled(2000, 0u8)
+    let n = Wires.tun_read(r.machines[i], mut b)
+    if n > 0 { .Some(b[0..n.to_u64()].to_vec()) } else { .None }
+}
+/// An IPv6 packet with UDP in it, of `size` bytes in all.
+priv fn packet(src: Address, dst: Address, hops: u8, size: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0x60000000)
+    b.push_u16_be((size - 40).to_u16())
+    b.push_byte(17)
+    b.push_byte(hops)
+    src.put(mut b)
+    dst.put(mut b)
+    b.push_bytes(sample(size - 40))
+    std.bytes.Bytes.into_vec(move b)
+}
+/// A complaint: its type and code, when its sum is right.
+priv fn said(p: Vec<u8>) -> (u8, u8) { assert p[6] == 58 && sum_of(p) == 0; (p[40], p[41]) }
+
+test "an IPv6 packet comes out as it went in, two hops further" {
+    provide { Wires } {
+        let r = row()
+        let (a, c) = (r.m[0].me, r.m[2].me)
+        for size in [40u64, 41, 576, 1280, 1400] {
+            let p = packet(a, c, 64, size)
+            from_machine(mut r.m[0], mut r.c[0], p, 1000)
+            bring(mut r, 1000)
+            p[7] = 62
+            assert heard(r, 2) is .Some(got) && got == p
+            assert heard(r, 1) is .None && heard(r, 0) is .None
+        }
+        assert r.c[0].count.ip_out == 5 && r.c[2].count.ip_in == 5 && r.c[1].count.passed == 5 && r.c[1].count.ip_in == 0
+        // Another address of the /64 is ours too.
+        let guest = Address { hi: c.hi, lo: 77 }
+        from_machine(mut r.m[0], mut r.c[0], packet(a, guest, 64, 100), 1000)
+        bring(mut r, 1000)
+        assert heard(r, 2) is .Some(got) && address_at(got, 24) == guest
+        put_away(mut r)
+    }
+}
+
+test "the machine is told what cannot go" {
+    provide { Wires } {
+        let r = row()
+        bring(mut r, 1000)
+        let (a, c) = (r.m[0].me, r.m[2].me)
+        let far = Address { hi: 0x0400000000000099, lo: 1 }
+        let out = Address { hi: 0x20010db800000000, lo: 1 }
+        let guest = Address { hi: a.hi, lo: 9 }
+        for (p, want) in [(packet(a, c, 1, 80), (3u8, 0u8)), (packet(a, out, 64, 80), (1, 0)), (packet(out, c, 64, 80), (1, 5)), (packet(a, guest, 64, 80), (1, 3)), (packet(a, c, 64, 1500), (2, 0))] {
+            from_machine(mut r.m[0], mut r.c[0], p, 1000)
+            let told = heard(r, 0) ?? []
+            assert told.len() > 48
+            assert said(told) == want && std.bytes.eq(told[48..88], p[0..40])
+            if want.0 == 2 { assert std.bytes.load_u32_be(told, 44) == 1400 }
+        }
+        // Nobody knows this one: that takes some seconds to find out.
+        from_machine(mut r.m[0], mut r.c[0], packet(a, far, 64, 80), 1000)
+        bring(mut r, 1000)
+        assert heard(r, 0) is .None
+        tick(mut r.m[0], 20 * SEC)
+        bring(mut r, 20 * SEC)
+        assert heard(r, 0) is .Some(told) && said(told) == (1, 0)
+        // To many at once nothing is answered, and neither is an error about an error.
+        from_machine(mut r.m[0], mut r.c[0], packet(a, Address { hi: 0xff02000000000000, lo: 251 }, 64, 80), 20 * SEC)
+        from_machine(mut r.m[0], mut r.c[0], icmp(a, out, 64, (1, 0), []), 20 * SEC)
+        assert heard(r, 0) is .None
+        put_away(mut r)
+    }
+}
+
+test "a node on the way says that it was too far: this is what traceroute needs" {
+    provide { Wires } {
+        let r = row()
+        bring(mut r, 1000)
+        let (a, b, c) = (r.m[0].me, r.m[1].me, r.m[2].me)
+        // One hop for us, one for the node between.
+        let p = packet(a, c, 3, 80)
+        from_machine(mut r.m[0], mut r.c[0], p, 1000)
+        bring(mut r, 1000)
+        assert heard(r, 2) is .Some(_) && heard(r, 0) is .None
+        p[7] = 2
+        from_machine(mut r.m[0], mut r.c[0], p, 1000)
+        bring(mut r, 1000)
+        assert heard(r, 2) is .None
+        let told = heard(r, 0) ?? []
+        assert told.len() == 48 + 80
+        assert said(told) == (3, 0) && address_at(told, 8) == b && address_at(told, 24) == a && std.bytes.eq(told[48..128], p)
+        // One about a packet of somebody else, that c did seal for us, is not passed to the machine. One about ours is.
+        for (src, good) in [(b, false), (a, true)] {
+            let sealed: Vec<u8> = Vec.filled(4 + 80 + 28, 0u8)
+            let h = secret_with(mut r.c[2].p, r.m[0].id.key())
+            assert Wires.seal(h, [VERSION, IP, 0u8, 0u8], packet(src, c, 64, 80), mut sealed.items.slice_mut(0, sealed.len())) == 0
+            let word = std.bytes.Bytes.new()
+            c.put(mut word)
+            word.push_bytes(icmp(b, a, 64, (3, 0), sealed))
+            on_complaint(r.m[0], mut r.c[0], b, a, word.view_of())
+            assert heard(r, 0).is_some() == good
+        }
+        put_away(mut r)
+    }
+}
+
+test "nobody sends in the name of another node, or to another address of the machine" {
+    provide { Wires } {
+        let r = row()
+        bring(mut r, 1000)
+        let (a, b, c) = (r.m[0].me, r.m[1].me, r.m[2].me)
+        let local = Address { lo: 1 }
+        for (src, dst) in [(b, c), (a, local), (local, c)] {
+            let k = r.m[2].id.key()
+            seal_to(mut r.m[0], mut r.c[0], 2, k, Label { src: a, dst: c }, [VERSION, IP, 0u8, 0u8], packet(src, dst, 64, 80))
+            bring(mut r, 1000)
+            assert heard(r, 2) is .None
+        }
+        assert r.c[2].count.other == 3
+        put_away(mut r)
+    }
+}
+
+test "the sum of an ICMP error is that of others" {
+    // From a calculation in Python.
+    let p = icmp(Address { hi: 0x0400000000000000, lo: 1 }, Address { hi: 0x0500000000000000, lo: 2 }, 64, (1, 3), std.bytes.of_str("hello"))
+    assert std.bytes.load_u16_be(p, 42) == 0xb1e0
+}

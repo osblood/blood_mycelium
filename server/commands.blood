@@ -1,0 +1,117 @@
+/// The commands of this service for people. They call the running node; only `interface` works by itself, for root.
+namespace hlanes
+
+priv fn call(name: str, args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Stdio } {
+    try {
+        let peer = command_line.connect(name)?
+        defer { command_line.disconnect(peer) ?? () }
+        let known = provide { hlanes.network.NetworkApi.Remote(peer) } { own(args)? }
+        known ?? command_line.wrong_command(name)
+    } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
+}
+
+/// Text in columns, each as wide as its widest value.
+priv fn show(rows: Vec<Vec<str>>) needs { std.sys.Stdio } {
+    let wide: Vec<u64> = []
+    for r in rows { for i in 0..r.len() { if i == wide.len() { wide.push(0) }; wide[i] = std.num.max(wide[i], r[i].len()) } }
+    for r in rows { command_line.say(std.text.trim_end(std.text.join(["${r[i]}${" ".repeat(wide[i] - r[i].len())}" for i in 0..r.len()], "  "))) }
+}
+priv fn count(text: str) -> u32 fails { rpcbin.Fault } { std.num.parse_u32(text) catch { _ => fail wrong("`$text` is not a number") } }
+priv fn yes(text: str) -> bool fails { rpcbin.Fault } { match text { "true" | "on" | "yes" => true, "false" | "off" | "no" => false, _ => fail wrong("`$text`: say on or off") } }
+/// Microseconds as milliseconds, with three digits behind the point.
+pub fn millis(us: u64) -> str { let rest = "${us % 1000}"; "${us / 1000}.${"0".repeat(3 - rest.len())}$rest" }
+priv fn or_none(text: str) -> str { if text.is_empty() { "-" } else { text.clone() } }
+
+/// 0 when nothing is wrong.
+priv fn say_status(s: network.Status) -> u8 needs { std.sys.Stdio } {
+    if !s.on { command_line.say("off"); if !s.trouble.is_empty() { command_line.say(s.trouble) }; return if s.trouble.is_empty() { 0 } else { 1 } }
+    let rows: Vec<Vec<str>> = [["key", s.key.clone() ?? ""], ["address", s.address.clone() ?? ""], ["own net", s.home.clone() ?? ""], ["port", if s.port is .Some(p) { "$p" } else { "none" }], ["links", "${s.peers}"], ["nodes", "${s.nodes}"]]
+    if !s.interface.is_empty() { rows.push(["interface", "${s.interface} ${if s.interface_up { "is up" } else { "is not up" }}"]) }
+    show(rows)
+    for t in [s.trouble.clone(), s.interface_trouble.clone()] { if !t.is_empty() { command_line.say(t) } }
+    if s.trouble.is_empty() && s.interface_up == !s.interface.is_empty() { 0 } else { 1 }
+}
+
+/// The exit code, or nothing when there is no such command.
+priv fn own(args: Vec<str>) -> Option<u8> needs { network.NetworkApi, std.sys.Stdio } fails { rpcbin.Fault } {
+    let n = args.len()
+    if n == 0 { return .None }
+    match args[0] {
+        "status" if n == 1 => return .Some(say_status(network.NetworkApi.status_get()?)),
+        "peers" if n == 1 => show([["${word_of(p.state)}", word_of(p.kind), p.name.clone(), if p.cost is .Some(c) { "$c ms" } else { "-" }, "out ${p.sent}", "in ${p.received}"] for p in network.NetworkApi.peer_list()?]),
+        "link" if n == 2 => { let _ = network.NetworkApi.peer_add(args[1])? },
+        "unlink" if n == 2 => { let _ = network.NetworkApi.peer_remove(args[1])? },
+        "routes" if n == 1 => {
+            let r = network.NetworkApi.route_list()?
+            show([[if x.chosen { "*" } else { " " }, x.home.clone(), "over ${or_none(x.over)}", if x.metric == lanes.FAR { "no way any more" } else { "cost ${x.metric.to_u32() + x.link.to_u32()}" }, x.key.clone()] for x in r.routes])
+            for a in r.asked { command_line.say("? $a") }
+        },
+        "traffic" if n == 1 => {
+            let t = network.NetworkApi.traffic_get()?
+            show([
+                ["messages", "out ${t.sent}", "in ${t.received}", "answers ${t.answers}", "unanswered ${t.unanswered}", "half within ${t.answer_us} us"],
+                ["bytes", "out ${t.bytes_out}", "in ${t.bytes_in}"],
+                ["interface", "out ${t.ip_out}", "in ${t.ip_in}", "bytes out ${t.ip_bytes_out}", "bytes in ${t.ip_bytes_in}"],
+                ["packets", "again ${t.sent_again}", "passed on ${t.passed}", "dropped ${t.dropped}"],
+                ["messages", "waiting ${t.waiting}", "lost ${t.lost}", "refused ${t.refused}"],
+            ])
+            show([[k.key.clone(), "over ${or_none(k.over)}", "out ${k.sent}", "in ${k.received}"] for k in t.talks])
+        },
+        "settings" if n == 1 => {
+            let s = network.NetworkApi.settings_get()?
+            show([["on", "${s.on}"], ["port", "${s.port}"], ["discovery", "${s.discovery}"], ["interface", or_none(s.interface)], ["net", or_none(s.net)], ["topics", or_none(std.text.join(s.topics, ","))]])
+            for p in s.peers { command_line.say("peer  $p") }
+        },
+        "set" if n == 3 => {
+            let s = network.NetworkApi.settings_get()?
+            let v = if args[2] == "-" { "" } else { args[2].clone() }
+            match args[1] {
+                "on" => s.on = yes(v)?,
+                "port" => { let p = count(v)?; if p > 65535 { fail wrong("port: at most 65535") }; s.port = p.to_u16() },
+                "discovery" => s.discovery = yes(v)?,
+                "interface" => s.interface = v,
+                "net" => s.net = v,
+                "topics" => s.topics = if v.is_empty() { [] } else { v.split(",") },
+                _ => return .None,
+            }
+            return .Some(say_status(network.NetworkApi.settings_set(s)?))
+        },
+        "owner" if n == 2 => command_line.say(network.NetworkApi.address_owner(args[1])?),
+        "ping" if n == 2 || n == 3 => {
+            let r = network.NetworkApi.ping(network.Ping { to: args[1].clone(), bytes: if n == 3 { count(args[2])? } else { 64 } })?
+            command_line.say("${r.bytes} bytes there and back in ${millis(r.us)} ms")
+        },
+        "send" if n == 4 || n == 5 => {
+            let r = network.NetworkApi.message_send(network.MessageSend { to: args[1].clone(), topic: args[2].clone(), payload: std.enc.base64_str(std.bytes.of_str(args[3]), .Standard), wait_secs: if n == 5 { count(args[4])? } else { 0 } })?
+            if r.answer is .Some(a) { say_payload(a) } else if n == 5 { std.sys.Stdio.eprintln("no answer came in time"); return .Some(1) } else { command_line.say(r.id) }
+        },
+        "receive" if n == 2 || n == 3 => {
+            let got = network.NetworkApi.message_next(network.MessageAsk { topic: args[1].clone(), wait_secs: if n == 3 { count(args[2])? } else { 0 } })?
+            if got.is_empty() { std.sys.Stdio.eprintln("no message came"); return .Some(1) }
+            command_line.say("${got[0].id} ${got[0].key}")
+            say_payload(got[0].payload)
+        },
+        "reply" if n == 4 => { let _ = network.NetworkApi.message_reply(network.MessageReply { id: args[1].clone(), to: args[2].clone(), payload: std.enc.base64_str(std.bytes.of_str(args[3]), .Standard) })? },
+        _ => return .None,
+    }
+    .Some(0)
+}
+priv fn word_of<T: std.Json>(x: T) -> str { let text = std.json.encode(x); text[1..text.len() - 1].clone() }
+/// As text when it is that, else how much it is.
+priv fn say_payload(b64: str) needs { std.sys.Stdio } {
+    let b = std.enc.base64_decode_vec(std.bytes.of_str(b64), .Standard) ?? []
+    command_line.say((try std.text.from_utf8(b)).ok() ?? "(${b.len()} bytes that are no text)")
+}
+
+priv fn interface(name: str, args: Vec<str>) -> u8 needs { lanes.Wires, std.sys.Stdio } {
+    let n = args.len()
+    let bad: str = ""
+    if n == 3 && args[1] == "remove" { bad = lanes.drop_interface(args[2]) } else if (n == 5 || n == 6) && args[1] == "make" {
+        let net: Option<lanes.Subnet> = if n == 6 { lanes.subnet_in(args[5]) } else { lanes.subnet_in("400::/7") }
+        if n == 6 && args[5] != "-" && net is .None { bad = "`${args[5]}` is not a net in 400::/7" }
+        if args[2].is_empty() || !is_interface(args[2]) { bad = "`${args[2]}` cannot be the name of an interface" }
+        let at = lanes.address_to(args[4]) catch { _ => { bad = "`${args[4]}` is not the address of a node"; lanes.Address {} } }
+        if bad.is_empty() { bad = lanes.keep_interface(args[2], args[3], at, net) }
+    } else { return command_line.wrong_command(name) }
+    if bad.is_empty() { 0 } else { std.sys.Stdio.eprintln(bad); 1 }
+}

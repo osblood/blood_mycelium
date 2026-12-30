@@ -1,0 +1,7 @@
+target/
+server/gen/
+server/stamp.blood
+# The shared libraries come from ../blood_lib with `make libs`. lib/lanes is ours.
+/lib/*
+!/lib/lanes/
+/lib/lanes/openssl/

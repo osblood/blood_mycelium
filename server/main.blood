@@ -1,0 +1,147 @@
+/// The wiring of the program: the tasks of the node, the server for calls, and the commands that are its own. The standard
+/// commands are in the library `command_line`, the node itself in `lanes`.
+namespace hlanes
+
+priv const NAME: str = "blood_lanes"
+pub const VERSION: str = "0.1.0"
+priv const ABOUT: str = "Joins machines in one encrypted network"
+
+priv const OWN: str = "
+  status                    who this node is, and whether all goes well
+  peers                     the links to other nodes
+  link tcp://HOST:PORT      link to a node, now and at each start
+  unlink tcp://HOST:PORT    do not any more
+  routes                    the known ways to other nodes
+  traffic                   what was sent and came
+  settings                  what the node was told to do
+  set NAME VALUE            change one: on, port, discovery, interface, net, topics
+  owner ADDRESS             the key of the node with this address
+  ping NODE [BYTES]         a message there and back. NODE is a key or an address
+  send NODE TOPIC TEXT [SECS]    a message; with SECS so long an answer is awaited
+  receive TOPIC [SECS]      take the next message, or wait for one
+  reply ID NODE TEXT        answer a message
+
+For root, so that the node of a user needs no rights. ADDRESS is that of its node:
+  interface make NAME USER ADDRESS [NET]    make an interface that stays. NET is 400::/7
+                            when not given; - for only the own /64
+  interface remove NAME
+"
+
+/// Tests give their nodes names of their own; the name is that of the socket, of the folder and in each method id.
+priv fn service_name() -> str needs { std.sys.Env } {
+    let n = std.sys.Env.var("BLOOD_LANES_TEST_NAME") ?? ""
+    if n.starts_with("test_") { n } else { NAME }
+}
+
+/// `COMMIT` is in `stamp.blood`, which `make` writes.
+priv fn about(carried: rpcbin.Carried) -> command_line.About needs { std.sys.Env } { command_line.About { name: service_name(), version: VERSION, line: ABOUT, commit: COMMIT, own: OWN, carried: carried.clone() } }
+
+/// These wait for another node. Some workers stay free of them, so that the others are always answered.
+priv const SLOW: [str; 4] = ["ping", "address_owner", "message_send", "message_next"]
+priv const WORKERS: u64 = 64
+priv const RESERVE: u64 = 8
+
+priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler needs { lanes.Node, Desk, std.sys.Clock } {
+    fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
+        provide { rpcbin.Caller.Is(who), hlanes.network.NetworkApi.Live } { rpc_dispatch(index, who, params)? }
+    }
+    fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } { rpcbin.no_stream()? }
+    fn may_wait(index: u64) -> bool { for s in SLOW { if methods[index].full.ends_with(".$s") { return true } }; false }
+}
+
+@derive(Copy) priv enum Role { Links, Names, Answers }
+
+/// One task of the node, until it is cancelled.
+priv fn play(role: Role) needs { lanes.Node, lanes.Wires, std.sys.Dns, std.sys.Clock, std.tasks.Tasks } {
+    match role {
+        .Links => lanes.run_links(),
+        .Names => while (try std.tasks.sleep(std.time.millis(1000))) is .Ok(_) { lanes.look_up_names() },
+        .Answers => while !std.tasks.scope_cancelled() { answer_ping() },
+    }
+}
+/// Gives back what came on the topic for tests of the way.
+priv fn answer_ping() needs { lanes.Node, std.sys.Clock } {
+    try { if lanes.next_letter(PING, 1)? is .Some(a) { lanes.reply(a.id, a.ip, a.payload)? } } catch { _ => std.sys.Clock.sleep(std.time.millis(200)) }
+}
+
+priv fn listen(server: rpcbin.Server, watch: std.sys.SignalWatcher) -> u8
+    needs { lanes.Node, Desk, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    let bus = rpcbin.Bus.new()
+    defer rpcbin.Bus.close(move bus)
+    provide { App(server.methods) } { rpcbin.serve_until_told(server, bus, watch) }
+}
+
+/// The node with its tasks, and the server.
+priv fn run(server: rpcbin.Server, watch: std.sys.SignalWatcher) -> u8
+    needs { lanes.Node, lanes.Wires, Desk, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        // Two for the pings: a large one does not hold the others up.
+        for role in [Role.Links, Role.Names, Role.Answers, Role.Answers] { tasks.push_linear(fork { play(role) }) }
+        let code = listen(server, watch)
+        for t in move tasks { std.tasks.Task.cancel(move t) }
+        code
+    }
+}
+
+priv fn attend(server: rpcbin.Server, folder: str) -> u8
+    needs { lanes.Wires, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    fails { rpcbin.Fault, std.sys.IoError }
+{
+    // Before the first task: a thread that is there already would not hold the signal back.
+    let watch = rpcbin.stop_signals()?
+    defer { std.sys.Signals.close(move watch) ?? () }
+    let first = kept_settings(folder)?
+    let key = kept_key(folder)?
+    let state = std.sync.Mutex.new(lanes.no_state())
+    defer { let _ = std.sync.Mutex.into_inner(move state) }
+    let now = std.sync.Mutex.new(first.clone())
+    defer { let _ = std.sync.Mutex.into_inner(move now) }
+    live(server, folder, first, key, state, now, watch)?
+}
+
+/// Switches the node on, and off at the end.
+priv fn live(server: rpcbin.Server, folder: str, first: network.Settings, key: Vec<u8>, state: view std.sync.Mutex<lanes.State>, now: view std.sync.Mutex<network.Settings>, watch: std.sys.SignalWatcher) -> u8
+    needs { lanes.Wires, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    fails { rpcbin.Fault }
+{
+    provide { lanes.Node.Live(state, lanes.new_bells()) } {
+        if !lanes.Node.become(key) { fail broken("the secret key is no key") }
+        let trouble = lanes.Node.switch(plan(first)?)
+        if !trouble.is_empty() { std.sys.Stdio.eprintln(trouble) }
+        if lanes.Node.who() is .Some(me) { std.sys.Stdio.eprintln("node ${me.key.text()} at ${me.address.text()}, port ${lanes.Node.port()}") }
+        let i = lanes.Node.interface()
+        if !i.trouble.is_empty() { std.sys.Stdio.eprintln(i.trouble) }
+        let code = provide { Desk.On(folder, now) } { run(server, watch) }
+        let _ = lanes.Node.switch(.None)
+        code
+    }
+}
+
+/// `--server`: the node, until it is told to stop.
+priv fn serve(about: command_line.About) -> u8
+    needs { lanes.Wires, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks }
+{
+    let name = about.name.clone()
+    let folder = "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? ""}/hero/var"}/$name"
+    let server = rpcbin.Server { path: rpcbin.socket_of(name), router: rpcbin.router(), service: name, version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(name), carried: about.carried.clone(), workers: WORKERS, reserve: RESERVE }
+    try { std.sys.Fs.make_dir_all(folder)?; attend(server, folder)? } catch {
+        rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 },
+        std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("$name: $kind"); 1 },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        // All of services/blood_lanes is in this program: see gen/carried.blood.
+        let about = about(provide { Inside } { carried() })
+        // First the standard commands: none of them makes a file.
+        if command_line.standard(about, args) is .Some(code) { return code }
+        if args == ["--server"] { return provide { std.sys.Signals.Live, lanes.Wires } { serve(about) } }
+        if !args.is_empty() && args[0] == "interface" { return provide { lanes.Wires } { interface(about.name, args) } }
+        call(about.name, args)
+    }
+}

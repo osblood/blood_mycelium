@@ -1,0 +1,216 @@
+/// The node for a program: one state that all its threads use, and what they can ask of it. A message to another node, its
+/// answer, messages that come, and how it all goes.
+///
+/// A program makes the state and the bells (`new_state`, `new_bells`), provides `Node.Live` with them, calls `Node.become`
+/// and `Node.switch`, and lets one task run `run_links` and another one call `look_up_names`.
+namespace lanes
+
+/// So long who waits sleeps before it looks whether it has to stop.
+priv const LOOK_NS: u64 = 200000000
+
+/// Who this node is: its public key and its address, and the net that is all its own.
+@derive(std.Copy) pub struct Me { pub key: Key, pub address: Address, pub home: Subnet }
+
+/// Why a message did not get there, or got no answer.
+pub enum Lost {
+    /// The node is off.
+    Off,
+    /// This is neither a key nor an address.
+    Nobody { to: str },
+    /// It is for this node itself.
+    Ourselves,
+    /// It has more than 16 MiB.
+    TooLarge,
+    /// Too many wait for an answer already.
+    TooMany,
+    /// No answer came in time.
+    Late,
+}
+
+pub shareable service Node {
+    /// Takes this secret key. `false`: it is no key. Without it the node cannot be switched on.
+    fn become(seed: Vec<u8>) -> bool
+    /// On with these settings, or off. Gives what is wrong, if anything.
+    fn switch(s: Option<Settings>) -> str
+    /// `.None`: it is off.
+    fn who() -> Option<Me>
+    /// The secret key, for a program that also uses it for something else.
+    fn seed() -> Option<Vec<u8>>
+    /// The port at which others can link to it; 0 when there is none.
+    fn port() -> u16
+    /// Whose an address is. When that is not known yet it is asked for.
+    fn owner(who: Address) -> Option<Key>
+    fn peers() -> Vec<Peer>
+    fn ways() -> Ways
+    fn traffic() -> Traffic
+    fn interface() -> Interface
+    // For the functions of this file.
+    fn poller() -> i32
+    fn turn(events: Vec<u64>) -> i64
+    fn post(who: Address, topic: str, payload: Vec<u8>, t: Terms) -> Option<(u64, u64)>
+    fn hang(bell: u64, ns: u64) -> bool
+    fn finish(bell: u64) -> Option<Vec<u8>>
+    fn answer(id: u64, who: Address, payload: Vec<u8>) -> bool
+    fn take(topic: str, sit: bool) -> Taken
+    fn stand(topic: str, bell: u64)
+    fn fate(id: u64, who: Address) -> Option<Fate>
+    fn names() -> Vec<str>
+    fn named(host: str, at: Option<Address>)
+}
+
+/// A state that is nobody yet: `Node.become` gives it a key.
+pub fn no_state() -> State { new_state([], [], [], std.crypto.SipKey.from_bytes([0u8; 16]), 0) }
+pub fn new_bells() -> Vec<std.sync.Semaphore> { [std.sync.Semaphore.new(0) for _ in 0..BELLS] }
+
+priv fn micros() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1000).to_i64() }
+priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000000 }
+priv fn ring_all(mut a: State, bells: Vec<std.sync.Semaphore>) needs { Wires } { for b in rings(mut a) { if b < BELLS { bells[b].release(1) } else { Wires.ring((b - SOCKET_BELL).to_i32()) } } }
+
+pub layer Node.Live(state: std.sync.Mutex<State>, bells: Vec<std.sync.Semaphore>): Node needs { Wires, std.sys.Clock } {
+    fn become(seed: Vec<u8>) -> bool {
+        // A new number for each start: what was said of the one before does not hold this one back.
+        let (public, run, sip) = (public_of(seed), random(8), random(16))
+        if public is .Some(k) { if run is .Some(r) { if sip is .Some(s) {
+            let raw: [u8; 16] = [0u8; 16]
+            for i in 0u64..16 { raw[i] = s[i] }
+            let now = micros()
+            state.with { mut a => turn_off(mut a, now); a = new_state(seed, k, r, std.crypto.SipKey.from_bytes(raw), now) }
+            return true
+        } } }
+        false
+    }
+    fn switch(s: Option<Settings>) -> str { let now = micros(); state.with { mut a => if s is .Some(x) { turn_on(mut a, x, now) } else { turn_off(mut a, now) }; ring_all(mut a, bells); a.trouble.clone() } }
+    fn who() -> Option<Me> { state.with { mut a => if a.on { Option.Some(Me { key: a.m.id.key(), address: a.m.me, home: a.m.home }) } else { Option.None } } }
+    fn seed() -> Option<Vec<u8>> { state.with { mut a => if a.on { Option.Some(a.c.p.seed.clone()) } else { Option.None } } }
+    fn port() -> u16 { state.with { mut a => a.port } }
+    fn owner(who: Address) -> Option<Key> { let now = micros(); state.with { mut a => let k = owner_of(a.m, who); if k is .None && a.on { let _ = route_to(mut a.m, who, now); done(mut a, now) }; k } }
+    fn peers() -> Vec<Peer> { let now = micros(); state.with { mut a => peers_of(a, now) } }
+    fn ways() -> Ways { let now = micros(); state.with { mut a => ways_of(a, now) } }
+    fn traffic() -> Traffic { state.with { mut a => traffic_of(a) } }
+    fn interface() -> Interface { state.with { mut a => interface_of(a) } }
+    fn poller() -> i32 { state.with { mut a => a.poll } }
+    fn turn(events: Vec<u64>) -> i64 { let (now, wall) = (micros(), seconds()); state.with { mut a => let ms = turn(mut a, events, wall, now); ring_all(mut a, bells); ms } }
+    fn post(who: Address, topic: str, payload: Vec<u8>, t: Terms) -> Option<(u64, u64)> { let (now, wall) = (micros(), seconds()); state.with { mut a => let r = post(mut a, who, topic, payload, t, wall, now); ring_all(mut a, bells); r } }
+    fn hang(bell: u64, ns: u64) -> bool { bells[bell].acquire_timeout(1, std.time.nanos(ns)) }
+    fn finish(bell: u64) -> Option<Vec<u8>> { state.with { mut a => if bell < BELLS { while bells[bell].try_acquire_one() {} }; finish_bell(mut a, bell) } }
+    fn answer(id: u64, who: Address, payload: Vec<u8>) -> bool { let (now, wall) = (micros(), seconds()); state.with { mut a => let r = answer(mut a, id, who, payload, wall, now); ring_all(mut a, bells); r } }
+    fn take(topic: str, sit: bool) -> Taken { let now = micros(); state.with { mut a => take(mut a, topic, sit, now) } }
+    fn stand(topic: str, bell: u64) { state.with { mut a => while bells[bell].try_acquire_one() {}; stand(mut a, topic, bell) } }
+    fn fate(id: u64, who: Address) -> Option<Fate> { let (now, wall) = (micros(), seconds()); state.with { mut a => fate_of(a.c, LetterKey { id, who }, now, wall) } }
+    fn names() -> Vec<str> { let now = micros(); state.with { mut a => names_due(a, now) } }
+    fn named(host: str, at: Option<Address>) { let now = micros(); state.with { mut a => name_found(mut a, host, at, now) } }
+}
+
+// Whom a message is for.
+
+/// A key as 64 letters.
+pub fn key_in(text: str) -> Option<Key> { if text.len() != 64 { return .None }; let b = (try std.enc.hex_decode_vec(text)).ok() ?? []; if b.len() == 32 { .Some(key_at(b, 0)) } else { .None } }
+/// Where a message goes: a key, or an address of the network.
+pub fn address_to(to: str) -> Address fails { Lost } {
+    if key_in(to) is .Some(k) { return address_of(k) }
+    if address_in(to) is .Some(a) { if Subnet.of(a, 64).is_ours() { return a } }
+    fail .Nobody { to: to.clone() }
+}
+pub fn letter_id(id: u64) -> str { std.text.fmt_hex_u64(id, 16) }
+pub fn id_in(text: str) -> Option<u64> { (try std.num.parse_u64_radix(text, 16)).ok() }
+
+// Sending.
+
+priv fn hand_over(to: str, topic: str, payload: [u8], t: Terms) -> (u64, u64) needs { Node } fails { Lost } {
+    let who = address_to(to)?
+    if payload.len > LETTER_MOST { fail .TooLarge }
+    let .Some(me) = Node.who() else { fail .Off }
+    if me.home.has(who) { fail .Ourselves }
+    Node.post(who, topic, payload.to_vec(), t) ?? fail .TooMany
+}
+priv fn us(secs: u64) -> i64 { std.num.min(secs, 86400).to_i64() * SEC }
+
+/// The answer that belongs to a bell, or `.None` when it did not come in time.
+priv fn wait_at(bell: u64, secs: u64) -> Option<Vec<u8>> needs { Node, std.sys.Clock } {
+    let end = std.sys.Clock.now() + secs * 1000000000
+    loop {
+        let at = std.sys.Clock.now()
+        if at >= end || Node.hang(bell, std.num.min(LOOK_NS, end - at)) || std.tasks.scope_cancelled() { break }
+    }
+    Node.finish(bell)
+}
+
+/// Sends a message on a topic and waits for its answer.
+pub fn ask(to: str, topic: str, payload: [u8], wait_secs: u64) -> Vec<u8> needs { Node, std.sys.Clock } fails { Lost } {
+    let secs = std.num.max(wait_secs, 1)
+    let (_, bell) = hand_over(to, topic, payload, Terms { for_us: us(secs), wait: us(secs) })?
+    wait_at(bell, secs) ?? fail .Late
+}
+/// Sends a message for which no answer is awaited, and tries that for so long. Gives its number.
+pub fn tell_far(to: str, topic: str, payload: [u8], for_secs: u64) -> u64 needs { Node } fails { Lost } { hand_over(to, topic, payload, Terms { for_us: us(for_secs) })?.0 }
+/// Sends a message that can be asked for later: its number, and the answer when one was awaited and came.
+pub fn send_tracked(to: str, topic: str, payload: [u8], for_secs: u64, wait_secs: u64) -> (u64, Option<Vec<u8>>) needs { Node, std.sys.Clock } fails { Lost } {
+    let (id, bell) = hand_over(to, topic, payload, Terms { for_us: us(std.num.max(for_secs, wait_secs)), wait: us(wait_secs), track: true })?
+    (id, if wait_secs == 0 { .None } else { wait_at(bell, wait_secs) })
+}
+/// Sends a message, and gives a socket that can be read when its answer is there. `take_answer` takes it and closes the socket.
+pub fn ask_later(to: str, topic: str, payload: [u8], secs: u64) -> i32 needs { Node } fails { Lost } { (hand_over(to, topic, payload, Terms { for_us: us(secs), wait: us(secs), socket: true })?.1 - SOCKET_BELL).to_i32() }
+pub fn take_answer(socket: i32) -> Option<Vec<u8>> needs { Node } { Node.finish(SOCKET_BELL + socket.to_u64()) }
+
+// Receiving.
+
+/// The next message on a topic, or `.None` when none came in that time.
+pub fn next_letter(topic: str, wait_secs: u64) -> Option<Arrived> needs { Node, std.sys.Clock } fails { Lost } {
+    let end = std.sys.Clock.now() + wait_secs * 1000000000
+    loop {
+        let at = std.sys.Clock.now()
+        match Node.take(topic, at < end) {
+            .Off => fail .Off,
+            .Nothing => { if at >= end { return .None }; std.sys.Clock.sleep(std.time.millis(20)) }
+            .Got { letter } => return .Some(letter),
+            .Sit { bell } => {
+                let _ = Node.hang(bell, std.num.min(LOOK_NS, end - at))
+                Node.stand(topic, bell)
+                if std.tasks.scope_cancelled() { return .None }
+            }
+        }
+    }
+}
+/// Answers a message. That the other one gets it is not known here.
+pub fn reply(id: u64, to: Address, payload: [u8]) needs { Node } fails { Lost } { if !Node.answer(id, to, payload.to_vec()) { fail .Off } }
+
+// The tasks of the node.
+
+/// Does what comes over the links and from the interface, and what time brings, until its task is cancelled.
+pub fn run_links() needs { Node, Wires, std.tasks.Tasks } {
+    scope {
+        let until = std.tasks.scope_token()
+        let room: Vec<u8> = Vec.filled(512, 0u8)
+        let ms: i64 = 0
+        while !until.is_cancelled() {
+            let poll = Node.poller()
+            if poll < 0 { if until.wait_timeout(100000000) { break }; continue }
+            let n = Wires.wait(poll, mut room, std.num.min(ms, 200).to_i32())
+            // It was turned off or on in between.
+            if n < 0 { let _ = until.wait_timeout(10000000); continue }
+            ms = Node.turn([std.bytes.load_u64_le(room, i * 8) for i in 0..n.to_u64()])
+        }
+    }
+}
+/// Looks up the names of nodes that are to be dialled. To be called about each second: it may take long, so not from `run_links`.
+pub fn look_up_names() needs { Node, std.sys.Dns } {
+    for host in Node.names() {
+        let all = (try std.sys.Dns.resolve(host)).ok() ?? []
+        Node.named(host, if all.is_empty() { .None } else { address_in(all[0]) })
+    }
+}
+
+// For root.
+
+/// Makes an interface that stays, and that a program of `user` may take: so the node needs no rights itself. Gives what is wrong.
+/// `net` empty: only the /64 of the address goes over it.
+pub fn keep_interface(name: str, user: str, address: Address, net: Option<Subnet>) -> str needs { Wires } {
+    let n = std.bytes.of_str(name)
+    let bad = Wires.tun_keep(n, std.bytes.of_str(user))
+    if bad == 0 { bad = Wires.tun_set(n, put_address(address), put_address((net ?? Subnet {}).address()), if net is .Some(x) { x.bits.to_i32() } else { 0 }, MTU.to_i32()) }
+    match bad { 0 => "", NOT_ALLOWED => "only root may do this", -2 => "there is no user $user", -16 => "the interface $name is in use", -38 => "this machine has no TUN interfaces", _ => "the interface $name cannot be made: error ${-bad}" }
+}
+pub fn drop_interface(name: str) -> str needs { Wires } {
+    let bad = Wires.tun_drop(std.bytes.of_str(name))
+    match bad { 0 => "", NOT_ALLOWED => "only root may do this", -16 => "the interface $name is in use", -38 => "this machine has no TUN interfaces", _ => "the interface $name cannot be taken away: error ${-bad}" }
+}

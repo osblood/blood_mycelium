@@ -1,0 +1,202 @@
+/// Packets: sealed for the node they go to, so that no node between can read them, and opened here. What is in one is a
+/// part of a message, an IPv6 packet of the TUN interface, or a complaint of a node on the way (ICMP).
+namespace lanes
+
+/// The first two bytes of what is sealed: the version, and what it is. Two more are always 0.
+priv const VERSION: u8 = 1
+priv const IP: u8 = 0
+priv const LETTER: u8 = 1
+priv const COMPLAINT: u8 = 2
+priv const FOUR: u64 = 4
+
+priv const HOPS: u8 = 64
+priv const KEYS_MOST: u64 = 4096
+priv const SEAL: u64 = 28
+/// The largest IPv6 packet, which is also what the TUN interface says it takes.
+pub const MTU: u64 = PACKET_MOST
+/// Above this packets of the interface are dropped. Less than for messages: TCP slows down when it loses some, and until then they are late.
+priv const IP_WAITING: u64 = 1048576
+/// An ICMP error is never larger than what every IPv6 network takes, 1280 bytes.
+priv const TOLD_MOST: u64 = 1232
+/// So many complaints go out in a second at most.
+priv const COMPLAINTS: u64 = 100
+
+// What ICMPv6 says, as (type, code).
+priv const NO_WAY: (u8, u8) = (1, 0)
+priv const NOBODY_THERE: (u8, u8) = (1, 3)
+priv const WRONG_SENDER: (u8, u8) = (1, 5)
+priv const TOO_BIG: (u8, u8) = (2, 0)
+priv const TOO_FAR: (u8, u8) = (3, 0)
+
+pub struct Packets {
+    pub seed: Vec<u8>, priv keys: std.SecureMap<Key, i64>, priv room: Vec<u8> = Vec.filled(65536, 0u8),
+    /// The file of the TUN interface, when there is one.
+    pub tun: i32 = -1, priv said_at: i64 = 0, priv said: u64 = 0,
+}
+pub fn new_packets(seed: Vec<u8>, key: std.crypto.SipKey) -> Packets { Packets { seed: seed.clone(), keys: std.SecureMap.with_key(key) } }
+
+/// What this node shares with another one, ready for use; 0 when its key is no key.
+priv fn secret_with(mut p: Packets, k: Key) -> i64 needs { Wires } {
+    if p.keys.get_cloned(k) is .Some(h) { return h }
+    if p.keys.len() >= KEYS_MOST { close_keys(mut p) }
+    let h = Wires.open(p.seed, k.bytes())
+    if h != 0 { p.keys.insert(k, h) }
+    h
+}
+pub fn close_keys(mut p: Packets) needs { Wires } { for h in p.keys.values() { Wires.close(h) }; p.keys.clear() }
+
+// Going out.
+
+/// A packet that begins here: from which of our addresses, where to, how far, and how much may wait before it is dropped.
+@derive(std.Copy) priv struct Label { priv src: Address, priv dst: Address, priv hops: u8 = HOPS, priv most: u64 = MOST_WAITING }
+
+/// Seals a packet of ours and puts it at the neighbour that is next on the way.
+priv fn seal_to(mut m: Mesh, mut c: Letters, peer: u64, k: Key, to: Label, head: [u8], body: [u8]) needs { Wires } {
+    let h = secret_with(mut c.p, k)
+    if h == 0 { return () }
+    let n = head.len + body.len + SEAL
+    let _ = m.links.modify(peer) { mut l =>
+        if l.out.len() - l.gone > to.most { l.dropped += 1; return () }
+        let was = l.out.len()
+        put_head(mut l.out, to.hops, to.src, to.dst, n)
+        let at = l.out.len()
+        l.out.resize(at + n, 0u8)
+        if Wires.seal(h, head, body, mut l.out.slice_mut(at, at + n)) != 0 { l.out.truncate(was) }
+    }
+}
+
+/// Sends a packet of ours, or keeps it until there is a way. `false`: there is none.
+priv fn send_packet(mut m: Mesh, mut c: Letters, to: Label, head: [u8], body: [u8], now: i64) -> bool needs { Wires } {
+    match route_to(mut m, to.dst, now) {
+        .Over { peer, id } => { seal_to(mut m, mut c, peer, id.key(), to, head, body); true }
+        .Asked => { let all = head.to_vec(); for x in body { all.push(x) }; park(mut m, Parcel { src: to.src, dst: to.dst, hops: to.hops, sealed: false, bytes: all }); true }
+        _ => false,
+    }
+}
+/// A packet of a message.
+priv fn put(mut m: Mesh, mut c: Letters, dst: Address, head: [u8], body: [u8], now: i64) needs { Wires } { let src = m.me; let _ = send_packet(mut m, mut c, Label { src, dst }, head, body, now) }
+
+/// What waited for a way goes, once there is one. Whoever sent what waited for nothing is told.
+pub fn let_go(mut m: Mesh, mut c: Letters, now: i64) needs { Wires } {
+    while !m.open.is_empty() {
+        for s in std.mem.take(mut m.open) {
+            for p in parcels_for(mut m, s) {
+                if !p.sealed { let _ = send_packet(mut m, mut c, Label { src: p.src, dst: p.dst, hops: p.hops, most: if p.bytes[1] == IP { IP_WAITING } else { MOST_WAITING } }, p.bytes, [], now) } else if !m.home.has(p.dst) { pass(mut m, mut c, p.src, p.dst, p.hops, p.bytes, now) } else if owner_of(m, p.src) is .Some(_) { on_data(mut m, mut c, p.src, p.dst, p.hops, p.bytes, now) }
+            }
+        }
+    }
+    for p in std.mem.take(mut m.lost) {
+        if p.sealed { if !m.home.has(p.dst) { complain(mut m, mut c, p.src, p.dst, p.bytes, NO_WAY, now) } } else if p.bytes[1] == IP { tell_machine(m, c, p.src, NO_WAY, p.bytes[FOUR..p.bytes.len()]) }
+    }
+}
+
+// Coming in.
+
+/// A packet that came over a link.
+pub fn on_data(mut m: Mesh, mut c: Letters, src: Address, dst: Address, hops: u8, sealed: [u8], now: i64) needs { Wires } {
+    if !m.home.has(dst) { c.count.passed += 1; pass(mut m, mut c, src, dst, hops, sealed, now); return () }
+    let .Some(k) = owner_of(m, src) else {
+        // Without a way back it cannot be known who it is.
+        if match_of(m, src) is .None { let _ = seek(mut m, Subnet.of(src, 64), now) }
+        park(mut m, Parcel { src, dst, hops, sealed: true, bytes: sealed.to_vec() })
+        return ()
+    }
+    let h = secret_with(mut c.p, k)
+    if h == 0 || sealed.len < FOUR + SEAL { return () }
+    let room = std.mem.take(mut c.p.room)
+    let n = Wires.unseal(h, sealed, mut room)
+    if n < 4 { c.count.unread += 1 } else {
+        let end = n.to_u64()
+        match if room[0] == VERSION { room[1] } else { 255u8 } {
+            LETTER => on_letter(mut m, mut c, src, room[0..end], now),
+            IP => if c.p.tun >= 0 && is_from(room[FOUR..end], src, dst) { room[FOUR + 7] = hops; to_machine(mut c, room[FOUR..end]) } else { c.count.other += 1 },
+            COMPLAINT => on_complaint(m, mut c, src, dst, room[FOUR..end]),
+            _ => c.count.other += 1,
+        }
+    }
+    c.p.room = move room
+}
+
+/// A packet of another node for another one. Its sender is told when it cannot go on.
+priv fn pass(mut m: Mesh, mut c: Letters, src: Address, dst: Address, hops: u8, sealed: [u8], now: i64) needs { Wires } {
+    match pass_on(mut m, src, dst, hops, sealed, now) { .Gone => (), .TooFar => complain(mut m, mut c, src, dst, sealed, TOO_FAR, now), .Nobody => complain(mut m, mut c, src, dst, sealed, NO_WAY, now) }
+}
+
+// IPv6.
+
+priv fn is_ip(p: [u8]) -> bool { p.len >= 40 && p[0] >> 4 == 6 }
+/// Nobody can send a packet in the name of another one, or to an address of this machine that is not of the network.
+priv fn is_from(p: [u8], src: Address, dst: Address) -> bool { is_ip(p) && address_at(p, 8) == src && address_at(p, 24) == dst }
+
+priv fn to_machine(mut c: Letters, p: [u8]) needs { Wires } { if Wires.tun_write(c.p.tun, p) == p.len.to_i64() { c.count.ip_in += 1; c.count.ip_bytes_in += p.len } else { c.count.ip_lost += 1 } }
+
+/// A packet that this machine sends to the network. This node is its first hop.
+pub fn from_machine(mut m: Mesh, mut c: Letters, p: [u8], now: i64) needs { Wires } {
+    if !is_ip(p) || p[24] == 0xff { return () }
+    let (src, dst) = (address_at(p, 8), address_at(p, 24))
+    let wrong: Option<(u8, u8)> = if !m.home.has(src) { .Some(WRONG_SENDER) } else if m.home.has(dst) { .Some(NOBODY_THERE) } else if p.len > MTU { .Some(TOO_BIG) } else if p[7] < 2 { .Some(TOO_FAR) } else { .None }
+    if wrong is .Some(w) { tell_machine(m, c, src, w, p); return () }
+    if send_packet(mut m, mut c, Label { src, dst, hops: p[7] - 1, most: IP_WAITING }, [VERSION, IP, 0u8, 0u8], p, now) { c.count.ip_out += 1; c.count.ip_bytes_out += p.len } else { tell_machine(m, c, src, NO_WAY, p) }
+}
+
+// ICMP errors.
+
+/// The sum of RFC 1071 over the addresses, the length, the kind and what is sent.
+priv fn sum_of(p: [u8]) -> u16 {
+    let sum: u64 = (p.len - 40) + 58
+    let i: u64 = 8
+    while i + 1 < p.len { sum += std.bytes.load_u16_be(p, i).to_u64(); i += 2 }
+    if i < p.len { sum += p[i].to_u64() << 8 }
+    while sum > 0xffff { sum = (sum & 0xffff) + (sum >> 16) }
+    (0xffff - sum).to_u16()
+}
+
+/// An ICMPv6 error about a packet, with as much of that as may go along.
+pub fn icmp(from: Address, to: Address, hops: u8, what: (u8, u8), about: [u8]) -> Vec<u8> {
+    let part = about[0..std.num.min(about.len, TOLD_MOST)]
+    let b = std.bytes.Bytes.with_capacity(48 + part.len)
+    b.push_u32_be(0x60000000)
+    b.push_u16_be((8 + part.len).to_u16())
+    b.push_byte(58)
+    b.push_byte(hops)
+    from.put(mut b)
+    to.put(mut b)
+    b.push_byte(what.0)
+    b.push_byte(what.1)
+    b.push_u16_be(0)
+    b.push_u32_be(if what == TOO_BIG { MTU.to_u32() } else { 0 })
+    b.push_bytes(part)
+    let out = std.bytes.Bytes.into_vec(move b)
+    let sum = sum_of(out)
+    out[42] = (sum >> 8).to_u8()
+    out[43] = (sum & 0xff).to_u8()
+    out
+}
+/// About an ICMP error nothing is ever said: that could go on without end.
+priv fn may_tell(about: [u8]) -> bool { !(about.len > 40 && about[6] == 58 && about[40] < 128) }
+priv fn tell_machine(m: Mesh, c: Letters, to: Address, what: (u8, u8), about: [u8]) needs { Wires } { if c.p.tun >= 0 && may_tell(about) { let _ = Wires.tun_write(c.p.tun, icmp(m.me, to, HOPS, what, about)) } }
+
+/// Tells the sender of a packet that it does not go on from here. It is sealed, so all of it goes back, for the sender to open.
+priv fn complain(mut m: Mesh, mut c: Letters, src: Address, dst: Address, sealed: [u8], what: (u8, u8), now: i64) needs { Wires } {
+    if now - c.p.said_at >= SEC { c.p.said_at = now; c.p.said = 0 }
+    if c.p.said >= COMPLAINTS || sealed.len > TOLD_MOST { return () }
+    c.p.said += 1
+    let b = std.bytes.Bytes.with_capacity(FOUR + 16)
+    b.push_bytes([VERSION, COMPLAINT, 0u8, 0u8])
+    dst.put(mut b)
+    put(mut m, mut c, src, b.view_of(), icmp(m.me, src, HOPS, what, sealed), now)
+}
+
+/// A complaint about a packet of ours: for which address, then the ICMP error with what we sealed.
+priv fn on_complaint(m: Mesh, mut c: Letters, from: Address, to: Address, p: [u8]) needs { Wires } {
+    if c.p.tun < 0 || p.len < 16 + 48 + SEAL + FOUR || p.len > 1296 || !is_ip(p[16..p.len]) || p[22] != 58 || p[56] >= 128 { return () }
+    let .Some(k) = owner_of(m, address_at(p, 0)) else { return () }
+    let h = secret_with(mut c.p, k)
+    if h == 0 { return () }
+    let ours: Vec<u8> = Vec.filled(p.len, 0u8)
+    let n = Wires.unseal(h, p[64..p.len], mut ours)
+    if n < 44 || ours[1] != IP { return () }
+    let about = ours[FOUR..n.to_u64()]
+    // Only about a packet that this machine did send.
+    if is_from(about, to, address_at(p, 0)) { to_machine(mut c, icmp(from, to, HOPS, (p[56], p[57]), about)) }
+}

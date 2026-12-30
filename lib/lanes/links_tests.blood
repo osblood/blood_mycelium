@@ -1,0 +1,17 @@
+/// Tests of links.blood.
+namespace lanes
+
+test "endpoints" {
+    assert endpoint("tcp://1.2.3.4:9651") is .Some((h, p)) && h == "1.2.3.4" && p == 9651
+    assert endpoint("tcp://[2a01:4f8::1]:9651") is .Some((h, _)) && h == "2a01:4f8::1"
+    assert endpoint("tcp://node.example.org:1") is .Some((h, _)) && h == "node.example.org"
+    for bad in ["quic://1.2.3.4:1", "tcp://1.2.3.4", "tcp://:9", "tcp://a:0", "tcp://a:99999", "tcp://1::2:3"] { assert endpoint(bad) is .None }
+    let a = address_in("10.1.2.3") ?? Address {}
+    assert is_four(a) && socket_text(a, 5) == "10.1.2.3:5"
+}
+
+test "nets as they are written" {
+    assert subnet_in("400::/7") is .Some(s) && s.bits == 7 && s.text() == "400::/7"
+    assert subnet_in("5a1:2:3:4::/64") is .Some(s) && s.bits == 64
+    for bad in ["400::", "400::/129", "2001:db8::/32", "10.0.0.0/8", "400::1/7", "::/0", "x/7", "400::/7/7"] { assert subnet_in(bad) is .None }
+}

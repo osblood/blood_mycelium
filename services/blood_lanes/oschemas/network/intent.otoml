@@ -1,0 +1,65 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "blood_lanes"
+domain  = "network"
+summary = "The node of this machine in the encrypted network between machines: links, ways, interface and messages"
+
+purposes = [
+  "what is the overlay address of this machine",
+  "is this machine in the network between machines",
+  "link this machine to another node",
+  "which nodes is this machine linked to",
+  "which way do packets take to another node",
+  "how long does it take to reach another node",
+  "switch the network interface of the overlay on",
+  "send a message to another node",
+  "read messages from other nodes",
+  "whose overlay address is this",
+  "how much went over the overlay network",
+]
+
+[[method]]
+name    = "status_get"
+summary = "Key, address and own net of this node, its links and what is wrong"
+purposes = ["what is my overlay address", "is the overlay network working", "is the TUN interface up"]
+
+[[method]]
+name    = "settings_set"
+summary = "Change port, peers, discovery, interface and always-open topics"
+purposes = ["switch the overlay interface on", "turn off discovery on my network", "switch the node off"]
+
+[[method]]
+name    = "peer_add"
+summary = "Link to a node now and at each start"
+purposes = ["connect to another node", "add a peer to the overlay network"]
+
+[[method]]
+name    = "peer_list"
+summary = "The neighbours of this node and the state of each link"
+purposes = ["which peers are connected", "why is a peer not connected"]
+
+[[method]]
+name    = "route_list"
+summary = "The known ways to other nodes and which one is taken"
+purposes = ["show the routes of the overlay network", "over which node do my packets go"]
+
+[[method]]
+name    = "ping"
+summary = "Time to another node and back, with a message of a given size"
+purposes = ["is another node reachable", "how fast is the connection to another node"]
+
+[[method]]
+name    = "address_owner"
+summary = "The key of the node that has an overlay address"
+purposes = ["who has this overlay address", "find the public key for an address"]
+
+[[method]]
+name    = "message_send"
+summary = "Send a message to a topic of another node, and wait for an answer if wanted"
+purposes = ["send a message to another machine", "ask another machine something over the overlay"]
+
+[[method]]
+name    = "message_next"
+summary = "Take or await the oldest message on a topic"
+purposes = ["read messages that came over the overlay", "wait for a message on a topic"]
