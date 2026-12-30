@@ -4,7 +4,7 @@ namespace mycelium_node
 @derive(std.Copy, std.Eq) pub enum Health { Up, Trying, Down }
 
 /// A neighbour, or one that should be.
-pub struct Peer { pub host: str = "", pub port: u16 = 0, pub name: str = "", pub kind: Kind, pub health: Health, pub sent: u64 = 0, pub got: u64 = 0, pub known_secs: u64 = 0, pub up_secs: Option<u64> = .None, pub cost: u16 = FAR }
+pub struct Peer { pub host: str = "", pub port: u16 = 0, pub name: str = "", pub quic: bool = false, pub kind: Kind, pub health: Health, pub sent: u64 = 0, pub got: u64 = 0, pub known_secs: u64 = 0, pub up_secs: Option<u64> = .None, pub cost: u16 = FAR }
 
 /// One way to a node. `best`: the lowest cost with which it was ever told on, and its number; a way that is worse is not used.
 pub struct WayTo { pub subnet: Subnet, pub id: RouterId, pub over: str, pub metric: u16, pub link: u16, pub seqno: u16, pub chosen: bool, pub good: bool, pub best: Option<(u16, u16)>, pub ends_secs: u64, pub age_secs: u64 }
@@ -35,11 +35,11 @@ pub fn peers_of(a: State, now: i64) -> Vec<Peer> {
     a.targets.for_each() { name, t =>
         let (sent, got, cost): (u64, u64, u16) = if a.m.links.get_view(t.peer) is .Some(l) { (l.sent, l.got, l.cost()) } else { (0, 0, FAR) }
         out.push(Peer {
-            host: t.host.clone(), port: t.port, name: name.clone(), kind: t.kind, health: if t.up { .Up } else if t.peer != 0 { .Trying } else { .Down }, sent: t.tx + sent, got: t.rx + got, cost,
+            host: t.host.clone(), port: t.port, name: name.clone(), quic: t.quic, kind: t.kind, health: if t.up { .Up } else if t.peer != 0 { .Trying } else { .Down }, sent: t.tx + sent, got: t.rx + got, cost,
             known_secs: secs(now - t.found), up_secs: if t.up { .Some(secs(now - t.since)) } else { .None },
         })
     }
-    a.m.links.for_each() { _, l => if l.kind == .Inbound { out.push(Peer { name: l.name.clone(), kind: .Inbound, health: .Up, sent: l.sent, got: l.got, cost: l.cost(), known_secs: secs(now - l.since), up_secs: .Some(secs(now - l.since)) }) } }
+    a.m.links.for_each() { peer, l => if l.kind == .Inbound { out.push(Peer { name: l.name.clone(), quic: peer >= QUIC_LINKS, kind: .Inbound, health: .Up, sent: l.sent, got: l.got, cost: l.cost(), known_secs: secs(now - l.since), up_secs: .Some(secs(now - l.since)) }) } }
     out
 }
 
