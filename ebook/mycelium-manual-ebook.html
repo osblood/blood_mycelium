@@ -2284,7 +2284,8 @@ nodes      12
 <p>A node in Blood and one in Rust can be neighbours, pass on packets for each other, and be the two ends.</p>
 <p><strong>The protocol keeps its own names.</strong> The word <code>mycelium</code> in the packet that nodes call each other with, and the ports 9650 and 9651, are part of it.</p>
 <h2 id="sec-52">With blood_router</h2>
-<p>blood_router has a node of its own inside, from which this library was made. It is to use <code>lib/mycelium_node</code> in place of that copy, so that the code exists once. <strong>On 30 December 2026 that has not been done yet.</strong></p>
+<p>blood_router has a node inside too: the same library, <code>lib/mycelium_node</code>. So the code exists once, and what is made better here comes to the router with its next build. It uses the messages, and no interface.</p>
+<p>It is a node of its own, with its own key: a machine with both programs has two addresses.</p>
 
 </section>
 <section class="doc-page" id="page-12" data-title="Security">

@@ -21,4 +21,6 @@ A node in Blood and one in Rust can be neighbours, pass on packets for each othe
 
 ## With blood_router
 
-blood_router has a node of its own inside, from which this library was made. It is to use `lib/mycelium_node` in place of that copy, so that the code exists once. **On 30 December 2026 that has not been done yet.**
+blood_router has a node inside too: the same library, `lib/mycelium_node`. So the code exists once, and what is made better here comes to the router with its next build. It uses the messages, and no interface.
+
+It is a node of its own, with its own key: a machine with both programs has two addresses.
