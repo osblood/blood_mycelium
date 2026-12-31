@@ -20,8 +20,8 @@ dependencies = []
 [[content]]
 name         = "blood_mycelium_manual"
 path         = "docs/blood_mycelium_manual"
-display      = "Mycelium Manual"
-description  = "The network between machines: start, interface, messages, and how it works."
+display      = "Blood Mycelium Manual"
+description  = "End-user manual for blood_mycelium: quick start, interface, messages, OSchema diagrams, benchmarks, and troubleshooting."
 status       = "ok"
 content_type = "hero_doc"
 dependencies = []

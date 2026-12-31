@@ -1,7 +1,27 @@
 # Measured
 
-**On one machine a node carries about 900 Mbit/s of TCP over the interface, for 4 seconds of processor time per GB.** The Rust program was measured beside it, in the same minutes.
+**On one machine a node carries about 900 Mbit/s of TCP over TCP links — and over 2,000 Mbit/s over QUIC links — for ~3.5–4 seconds of processor time per GB.** The Rust program was measured beside it, in the same minutes.
 
+```chart
+type   = "bar"
+title  = "Overlay Throughput (Mbit/s, 1-Core Nodes — Higher is Better)"
+height = 360
+x      = ["TCP Near (1s)", "TCP Near (8s)", "TCP Far (1s)", "QUIC Near (1s)", "QUIC Far (1s)", "QUIC Far (8s)"]
+
+[[series]]
+name = "blood_mycelium"
+data = [896, 904, 214, 2033, 369, 465]
+
+[[series]]
+name = "Rust mycelium"
+data = [158, 131, 172, 273, 103, 37]
+
+[[series]]
+name = "Blood to Rust"
+data = [168, 257, 221, 277, 281, 278]
+```
+
+<!-- mdbooklet:avoid-break-start -->
 | Near: one core for each node | blood | Rust | blood to Rust | no node between |
 |---|---|---|---|---|
 | TCP, one stream, Mbit/s | 896 | 158 | 168 | 54,537 |
@@ -12,7 +32,9 @@
 | 64 bytes there and back while TCP runs, µs | 3,967 | 74,649 | 61,916 | 21 |
 | processor time for a GB, sending node, s | 3.9 | 56.5 | 4.3 | |
 | processor time for a GB, receiving node, s | 3.8 | 53.9 | 48.3 | |
+<!-- mdbooklet:avoid-break-end -->
 
+<!-- mdbooklet:avoid-break-start -->
 | Far: 20 ms there and back, 1 packet of 1000 lost each way | blood | Rust | blood to Rust | no node between |
 |---|---|---|---|---|
 | TCP, one stream, Mbit/s | 214 | 172 | 221 | 761 |
@@ -20,11 +42,15 @@
 | 64 bytes there and back, ms | 20.2 | 20.8 | 20.4 | 20.1 |
 | the same while TCP runs, ms | 22 | 74 | 109 | 20 |
 | the slowest 1% of those, ms | **246** | 98 | 143 | 39 |
+<!-- mdbooklet:avoid-break-end -->
 
+<!-- mdbooklet:page-break -->
+<!-- mdbooklet:avoid-break-start -->
 | Messages, between two blood nodes | Near | Far |
 |---|---|---|
 | 64 bytes there and back | 0.27 ms | 20.3 ms |
 | 16 MiB there and back, Mbit/s, both ways counted | 1,513 | 430 |
+<!-- mdbooklet:avoid-break-end -->
 
 ## What it says
 
@@ -46,10 +72,12 @@ On 30 December 2026, with an AMD Ryzen 7 7700 (8 cores), and `mycelium_server` 0
 
 `make performance` does it again, in 12 minutes. All rounds, with lowest and highest, go to `target/performance_*.json`.
 
+<!-- mdbooklet:page-break -->
 ## Over QUIC
 
 The same boxes, with links over QUIC on 30 December 2026: median of three rounds. In "Rust to Blood" the Rust node sends. `python3 performance_test/run.py far 3 quic` measures it again.
 
+<!-- mdbooklet:avoid-break-start -->
 | | Blood | Rust | Blood to Rust | Rust to Blood |
 |---|---|---|---|---|
 | near: TCP, one stream, Mbit/s | 2,033 | 273 | 277 | 252 |
@@ -58,6 +86,7 @@ The same boxes, with links over QUIC on 30 December 2026: median of three rounds
 | far, 20 ms and 0.1% lost: TCP, one stream, Mbit/s | 369 | 103 | 281 | 80 |
 | far: eight streams, Mbit/s | 465 | 37 | 278 | 50 |
 | processor time for a GB, near, sending node, s | 3.5 | 37 | 3.9 | 46 |
+<!-- mdbooklet:avoid-break-end -->
 
 - **On a line that loses packets the sender decides.** The Rust program slows down at each packet that is lost. This one measures how much the line can take (BBR), and goes on.
 - A node that is killed and starts again is linked again after about two seconds: it tells the others that it does not know them any more.

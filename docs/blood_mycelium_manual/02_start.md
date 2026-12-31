@@ -1,10 +1,31 @@
-# Start
+# Quick Start
 
-**Two commands make a machine part of the network: one to install, one to look.** It needs Linux, OpenSSL 3, and to build it Blood 0.0.28. On macOS it was not tried yet.
+**In five minutes you can install `hmycelium`, start your encrypted overlay node, inspect your IPv6 address and peers, and ping another node.** Building requires Linux, OpenSSL 3, and Blood 0.0.28.
+
+## Step 1: Build, install, and start the overlay
+
+Build `hmycelium`, install it to `~/hero/bin/hmycelium`, and start the daemon under `hero_proc`:
 
 ```bash
 cd ~/hero/code/blood_mycelium
 make run            # builds, installs ~/hero/bin/hmycelium, starts it under hero_proc
+hmycelium --health  # confirms the daemon responds
+```
+
+On first start, the node generates its secret key in `~/hero/var/blood_mycelium/secret.key`, connects automatically to the public ThreeFold bootstrap peers, and enables local network discovery so nearby nodes link directly.
+
+If the daemon was stopped earlier, start or restart it anytime with:
+
+```bash
+hmycelium --start
+hmycelium --logs    # inspect live startup and peer log output
+```
+
+## Step 2: Inspect your IPv6 address and node key
+
+Run `hmycelium status` to view your identity, listening port, active peer count, and reachable nodes:
+
+```bash
 hmycelium status
 ```
 
@@ -17,64 +38,113 @@ links      3
 nodes      12
 ```
 
-The first start makes a secret key and links to the public nodes, which ThreeFold runs. Other nodes on the same local network are found by themselves.
+- **`key`** is your 64-hex public identity.
+- **`address`** is your IPv6 address inside `400::/7`. Share either `key` or `address` with another user so they can reach you.
+- **`own net`** is your `/64` prefix — every address inside it routes to this machine.
+- **`links`** and **`nodes`** confirm how many direct peers are up and how many total nodes are reachable across the mesh.
 
-Give your key or address to somebody, and they can reach you:
+## Step 3: Inspect peers and routes
+
+Check which neighbours are connected, their measured round-trip cost, and traffic counters:
 
 ```bash
-hmycelium ping 5d2:adbb:5838:cdc2:c91c:cce4:3cb8:6f88
+hmycelium peers     # direct neighbours: state, kind, endpoint, RTT cost, bytes
+hmycelium routes    # routing table (* marks the chosen route per /64)
 ```
 
-`ping` needs a node of blood_mycelium at the other side. A Rust node answers `ping6` over the interface.
-
-## Link to a node you know
+To add or remove a specific peer manually over TCP or QUIC:
 
 ```bash
 hmycelium link tcp://192.0.2.7:9651
-hmycelium peers
+hmycelium link quic://192.0.2.7:9651
 hmycelium unlink tcp://192.0.2.7:9651
 ```
 
-`quic://192.0.2.7:9651` makes the same link over QUIC, which goes over UDP. **Take QUIC when the line loses packets**: a packet that is lost does not hold up those after it.
+**Prefer `quic://` on lossy or high-latency links:** because QUIC runs over UDP with independent framing, one lost packet does not stall subsequent packets. One working peer is enough to reach the entire overlay; adding or removing a peer does not interrupt existing links.
 
-One link is enough to reach everybody. Links that stay are not touched when you add or remove another.
+## Step 4: Ping across nodes
+
+Test end-to-end encrypted reachability to another `blood_mycelium` node by key or IPv6 address (default payload is 64 bytes; optionally pass a size up to 16 MiB):
+
+```bash
+hmycelium ping 5d2:adbb:5838:cdc2:c91c:cce4:3cb8:6f88
+hmycelium ping 5d2:adbb:5838:cdc2:c91c:cce4:3cb8:6f88 4096
+```
+
+```text
+64 bytes there and back in 14.320 ms
+```
+
+To resolve an IPv6 overlay address back to its 64-hex public key:
+
+```bash
+hmycelium owner 5d2:adbb:5838:cdc2:c91c:cce4:3cb8:6f88
+```
+
+`hmycelium ping` uses the native messaging layer and works with any `blood_mycelium` peer without a TUN interface. To ping a Rust Mycelium node, attach the Linux TUN interface (see [The Interface](03_interface.md)) and use standard `ping6`.
+
+## Step 5: Quick troubleshooting check
+
+If `links` stays at `0` or a ping times out:
+
+1. Check `hmycelium status` — it exits with code `1` and prints a plain-language reason whenever something is wrong.
+2. Run `hmycelium peers` — if every peer shows `trying`, verify outbound firewall rules or link a reachable peer.
+3. Run `hmycelium traffic` and `hmycelium --logs` to inspect dropped packets, unanswered messages, and daemon errors.
+
+For specific error messages and recovery steps, see [When It Fails](12_when_it_fails.md).
 
 ## Settings
 
-`hmycelium settings` shows them, `hmycelium set NAME VALUE` changes one, now and for each start.
+`hmycelium settings` prints the current configuration; `hmycelium set NAME VALUE` updates a setting immediately and persists it across restarts.
 
-| Name | Value | At first |
+<!-- mdbooklet:avoid-break-start -->
+| Name | Accepted values | Default |
 |---|---|---|
 | `on` | `on` or `off` | `on` |
-| `port` | the port for links, the same number for TCP and for QUIC (UDP); `0`: the node takes a free one | `0` |
-| `discovery` | find nodes on the local network | `on` |
-| `interface` | name of the interface; `-`: none | none |
-| `net` | what goes over the interface; `-`: only your own `/64` | `400::/7` |
-| `topics` | topics of messages that are always open, with commas between | none |
+| `port` | Listening port for both TCP and QUIC (UDP); `0` lets the OS pick a free port | `0` |
+| `discovery` | `on` or `off` — automatic peer discovery on the local LAN | `on` |
+| `interface` | Linux TUN interface name (e.g. `myc0`); `-` disables the interface | none |
+| `net` | CIDR routed over the TUN interface; `-` routes only your own `/64` | `400::/7` |
+| `topics` | Comma-separated message topics kept permanently open; `-` clears them | none |
+<!-- mdbooklet:avoid-break-end -->
 
-**Give a fixed port when others have to link to you**, and open it in your firewall, for TCP and UDP: `hmycelium set port 9651`. A change of `port` or `discovery` takes all links down for a moment. The other settings do not.
+**Set a fixed port when other nodes need to dial you** and open that port in your firewall for both TCP and UDP:
 
-## Files
+```bash
+hmycelium set port 9651
+```
 
-They are in `~/hero/var/blood_mycelium/`, and only you can read the key.
+Changing `port` or `discovery` briefly bounces links; all other settings apply without dropping connections.
 
-| File | Holds |
+## Files and key migration
+
+State is stored under `~/hero/var/blood_mycelium/`. The secret key is owner-readable only (`0600`).
+
+<!-- mdbooklet:avoid-break-start -->
+| File | Contents |
 |---|---|
-| `secret.key` | the secret key. **Who has it, is this machine.** Keep a copy when others know your address |
-| `settings.json` | the settings |
+| `secret.key` | The 32-byte X25519 secret key. **Whoever holds it owns this node's IPv6 address.** Back it up once others rely on your address |
+| `settings.json` | Persisted node settings and configured peers |
+<!-- mdbooklet:avoid-break-end -->
 
-Do you come from the Rust program? Stop it, and copy its `priv_key.bin` to `secret.key` before the first start: the machine keeps its address. Never let two nodes run with one key.
+Migrating from the Rust Mycelium node? Stop the Rust daemon and copy its `priv_key.bin` to `~/hero/var/blood_mycelium/secret.key` before the first start so the machine keeps its exact IPv6 address. Never run two nodes simultaneously with the same key.
 
-## Commands
+## Command reference
 
-| Command | Does |
+<!-- mdbooklet:avoid-break-start -->
+| Command | Purpose |
 |---|---|
-| `status` | who this node is. Ends with 1 when something is wrong, and says what |
-| `peers`, `routes`, `traffic` | links; ways; what was sent |
-| `owner ADDRESS` | the key that belongs to an address |
-| `ping NODE [BYTES]` | a message there and back |
-| `send`, `receive`, `reply` | see [Messages](04_messages.md) |
-| `interface make`, `interface remove` | for root, see [The Interface](03_interface.md) |
-| `--start` `--stop` `--restart` `--status` `--logs` `--health` | as in every Hero program |
+| `status` | Show identity, links, nodes, and interface status (exits `1` on any fault) |
+| `peers` | List direct neighbours, link states, RTT costs, and byte counters |
+| `link ENDPOINT` / `unlink ENDPOINT` | Add or remove a persistent `tcp://` or `quic://` peer |
+| `routes` | Show known overlay routes (`*` = active) and pending lookups (`?`) |
+| `traffic` | Show packet, interface, and message counters plus busiest peers |
+| `settings` / `set NAME VALUE` | Inspect or update persistent node settings |
+| `owner ADDRESS` | Resolve an overlay IPv6 address to its 64-hex public key |
+| `ping NODE [BYTES]` | Measure round-trip latency to a `blood_mycelium` node |
+| `send` / `receive` / `reply` | Exchange encrypted topic messages: see [Messages](04_messages.md) |
+| `interface make` / `interface remove` | Create or remove a user-owned TUN device as root: see [The Interface](03_interface.md) |
+| `--start` `--stop` `--restart` `--status` `--logs` `--health` | Standard Hero service lifecycle flags |
+<!-- mdbooklet:avoid-break-end -->
 
-`NODE` is a key or an address. The commands work without hero_router: the program sees that you own the key.
+`NODE` accepts either a 64-hex key or an IPv6 address. CLI commands authenticate directly using `secret.key` and work even when `hero_router` is not running.

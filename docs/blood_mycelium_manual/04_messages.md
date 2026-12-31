@@ -22,12 +22,14 @@ hmycelium reply 53d8bca9b0ee75fd <key of A> "yes"
 - **The key with a message is real.** Nobody can send in the name of another node. What that node may do, your program decides.
 - Messages wait in memory. After a new start of the node they are gone.
 
-| Limit | |
+<!-- mdbooklet:avoid-break-start -->
+| Limit | Value |
 |---|---|
 | one message | 16 MiB |
 | waiting to be read | 10,000 for each topic, 256 MiB in all |
 | a topic | 255 bytes |
 | waiting for an answer | 300 seconds with one call |
+<!-- mdbooklet:avoid-break-end -->
 
 ## From a program
 

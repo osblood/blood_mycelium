@@ -1,9 +1,9 @@
-title    = "Mycelium Manual"
-subtitle = "One encrypted network between machines: start it, the interface, messages, and how it works"
+title    = "Blood Mycelium Manual"
+subtitle = "Encrypted IPv6 overlay network: quick start, interface, messages, RPC schemas, and operations"
 author   = "Incubaid NV, Belgium"
 date     = "December 2026"
-template = "blood_os"
-formats  = ["ebook"]
+template = "clean-eu"
+formats  = ["pdf", "ebook"]
 tags     = ["blood", "blood-os", "mycelium", "network", "manual"]
 
 [input]
@@ -32,6 +32,5 @@ keep_headings_with_next    = true
 avoid_break_inside_tables  = true
 avoid_break_inside_figures = true
 
-# The style of the ebook is in title/title.md: the look of a dark template does not reach it otherwise.
 [ebook]
 embeds = true

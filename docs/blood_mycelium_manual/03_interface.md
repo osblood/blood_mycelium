@@ -19,6 +19,7 @@ Root makes the interface once, for that user. Then the node needs no rights.
 hmycelium set interface myc0         # says that only root may make it
 sudo ~/hero/bin/hmycelium interface make myc0 $USER $(hmycelium status | awk '$1=="address"{print $2}')
 hmycelium status                     # within three seconds: myc0 is up
+ip -6 addr show myc0                 # verify the assigned 400::/7 address
 ```
 
 It stays until the machine starts again, or until `sudo hmycelium interface remove myc0`. To have it after each start, let a systemd unit of root run the `interface make` line.
@@ -44,7 +45,6 @@ The sender address of a packet can be trusted: the node drops each one whose add
 
 ## What programs notice
 
-- Packets are at most 1400 bytes. TCP finds that out by itself.
-- What cannot be reached gives a normal error. For a node that nobody knows it takes 15 seconds, because the node asks around first.
-- `traceroute` shows the nodes on the way.
-- Your whole `/64` leads to your machine. You can give containers addresses from it, when the machine forwards IPv6.
+- Packets are at most 1400 bytes (TCP negotiates MSS automatically); `traceroute` shows overlay hops.
+- Unreachable destinations return a standard error after 15 seconds while the node queries the mesh.
+- Your entire `/64` routes to this machine, so containers can use addresses inside it when IPv6 forwarding is enabled.
