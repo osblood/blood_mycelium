@@ -14,12 +14,12 @@ home() { if [ "$1" = a ]; then echo /root; else echo "$HOME"; fi; }
 as() { local w=$1; shift; if [ "$w" = a ]; then sudo -n env HOME=/root USER=root PATH=/root/hero/bin:/usr/bin:/bin "$@"; else "$@"; fi; }
 node() { local w=$1; shift; as "$w" env BLOOD_MYCELIUM_TEST_NAME="${NAME[$w]}" "$BIN" "$@"; }
 inside() { local w=$1; shift; sudo -n ip netns exec "${DEV[$w]}" "$@"; }
-fail() { echo "WRONG: $*" >&2; for w in a b c; do echo "-- $w"; as $w hero_proc -q service logs "${NAME[$w]}" 2>/dev/null | tail -5; node $w status; node $w peers; node $w routes; done >&2 2>&1 || true; exit 1; }
+fail() { echo "WRONG: $*" >&2; for w in a b c; do echo "-- $w"; as $w hproc -q service logs "${NAME[$w]}" 2>/dev/null | tail -5; node $w status; node $w peers; node $w routes; done >&2 2>&1 || true; exit 1; }
 ok() { echo "ok    $*"; }
 # until SECONDS COMMAND...: tries until it works
 until_ok() { local n=$(($1 * 5)); shift; for _ in $(seq "$n"); do "$@" > /dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 clean() {
-    for w in a b c; do as $w hero_proc -q service stop "${NAME[$w]}"; as $w hero_proc -q service remove "${NAME[$w]}"; done > /dev/null 2>&1 || true
+    for w in a b c; do as $w hproc -q service stop "${NAME[$w]}"; as $w hproc -q service remove "${NAME[$w]}"; done > /dev/null 2>&1 || true
     for w in a b; do sudo -n ip netns del "${DEV[$w]}"; done 2> /dev/null || true
     sudo -n "$BIN" interface remove "${DEV[b]}" 2> /dev/null || true
     for w in a b c; do as $w rm -rf "$(home $w)/hero/var/${NAME[$w]}"; done
@@ -38,9 +38,9 @@ start() { # WHO SETTINGS
     local w=$1 dir; dir=$(home "$w")/hero/var/${NAME[$w]}
     as "$w" mkdir -p "$dir"
     echo "$2" | as "$w" tee "$dir/settings.json" > /dev/null
-    as "$w" hero_proc -q service add "${NAME[$w]}" --description "test of blood_mycelium" > /dev/null
-    as "$w" hero_proc -q service add-job "${NAME[$w]}" server --exec "exec env BLOOD_MYCELIUM_TEST_NAME=${NAME[$w]} $BIN --server" --restart on-failure --restart-delay 500 > /dev/null
-    as "$w" hero_proc -q service start "${NAME[$w]}" > /dev/null
+    as "$w" hproc -q service add "${NAME[$w]}" --description "test of blood_mycelium" > /dev/null
+    as "$w" hproc -q service add-job "${NAME[$w]}" server --exec "exec env BLOOD_MYCELIUM_TEST_NAME=${NAME[$w]} $BIN --server" --restart on-failure --restart-delay 500 > /dev/null
+    as "$w" hproc -q service start "${NAME[$w]}" > /dev/null
     until_ok 10 node "$w" --health || fail "$w does not start"
     KEY[$w]=$(field "$w" key) IP[$w]=$(field "$w" address)
 }
@@ -152,7 +152,7 @@ for way in "a b" "b a"; do
 done
 echo "  ping6: $(pings a b 100 | tail -1)"
 # After a restart. Its interface is in the namespace, where the new program does not see it: this is about links and messages.
-as b hero_proc -q service restart "${NAME[b]}" > /dev/null
+as b hproc -q service restart "${NAME[b]}" > /dev/null
 until_ok 10 node b --health || fail "b does not come back"
 [ "$(field b key)" = "${KEY[b]}" ] || fail "b has another key after a restart"
 until_ok 20 node a ping "${KEY[b]}" || fail "no way after a restart of b"
