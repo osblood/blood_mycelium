@@ -738,6 +738,9 @@ int64_t mycelium_quic_open(int32_t port, const uint8_t *seed, size_t seed_len, c
     q->timer = -1;
     q->poll = new_poll();
     q->sock = new_socket(AF_INET6, SOCK_DGRAM);
+#ifndef __linux__
+    q->plain = 1; /* only Linux cuts a batch up: elsewhere it would go out as one packet that is far too large */
+#endif
     int bad = q->poll < 0 || q->sock < 0 ? told(errno) : 0;
     if (!bad) { tune(q->sock); if (bind(q->sock, (struct sockaddr *)&at, sizeof at) != 0 || getsockname(q->sock, (struct sockaddr *)&at, &n) != 0) bad = told(errno); }
     q->port = ntohs(at.sin6_port);
