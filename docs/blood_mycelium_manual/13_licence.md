@@ -4,7 +4,7 @@
 
 | From others | For | Licence |
 |---|---|---|
-| Blood, by Anomaly | the standard library, a part of which is in the program | MIT |
+| Blood, by Anomaly | the standard library, a part of which is in the app | MIT |
 | OpenSSL 3 | cryptography; taken from the system | Apache 2.0 |
 | [Mycelium](https://github.com/threefoldtech/mycelium), by ThreeFold | the protocol, after which this was written | Apache 2.0 |
 

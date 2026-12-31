@@ -26,7 +26,7 @@ It stays until the machine starts again, or until `sudo hmycelium interface remo
 
 ## Two nodes on one machine
 
-Only one interface can have `400::/7`. When there is one already, such as that of the Rust program, the node leaves it alone, takes only its own `/64`, and says so in `status`. For root's `interface make`, put `-` at the end for the same.
+Only one interface can have `400::/7`. When there is one already, such as that of the Rust app, the node leaves it alone, takes only its own `/64`, and says so in `status`. For root's `interface make`, put `-` at the end for the same.
 
 ## Your firewall
 

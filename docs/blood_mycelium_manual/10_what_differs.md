@@ -1,6 +1,6 @@
 # What Differs
 
-**This is the smaller Mycelium: links, ways, the interface and messages.** The Rust program, `my_network`, does more.
+**This is the smaller Mycelium: links, ways, the interface and messages.** The Rust app, `my_network`, does more.
 
 | | blood_mycelium | Rust |
 |---|---|---|
@@ -23,4 +23,4 @@ A node in Blood and one in Rust can be neighbours, pass on packets for each othe
 
 blood_router has a node inside too: the same library, `lib/mycelium_node`. So the code exists once, and what is made better here comes to the router with its next build. It uses the messages, and no interface.
 
-It is a node of its own, with its own key: a machine with both programs has two addresses.
+It is a node of its own, with its own key: a machine with both apps has two addresses.

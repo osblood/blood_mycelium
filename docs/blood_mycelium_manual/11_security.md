@@ -1,6 +1,6 @@
 # Security
 
-**What you send is sealed from end to end, and an address proves who sent it.** But this program is new, and nobody outside has reviewed it. Do not trust your life to it yet.
+**What you send is sealed from end to end, and an address proves who sent it.** But this app is new, and nobody outside has reviewed it. Do not trust your life to it yet.
 
 | What | With | From |
 |---|---|---|
@@ -15,7 +15,7 @@ The protocol is that of Mycelium. The choices in it are not ours, and these are 
 - **A packet can be sent again by somebody who recorded it.** TCP and messages notice that. A program with UDP has to do so itself.
 - **Anybody can join.** Being in the network says nothing about who somebody is. Their key does.
 
-What this program does itself:
+What this app does itself:
 
 - A packet from the network goes to the machine only when its inner sender and receiver are those of the seal.
 - Errors from nodes on the way are only believed about packets that this node did send.

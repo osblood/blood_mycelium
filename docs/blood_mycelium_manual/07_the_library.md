@@ -1,6 +1,6 @@
 # The Library
 
-**`lib/mycelium_node` is the whole node without a program around it.** `hmycelium` is made of it, and any other program in Blood can be a node in the same way.
+**`lib/mycelium_node` is the whole node without an app around it.** `hmycelium` is made of it, and any other app in Blood can be a node in the same way.
 
 ```blood
 provide { mycelium_node.Node.Live(state, mycelium_node.new_bells()) } {
@@ -30,7 +30,7 @@ provide { mycelium_node.Node.Live(state, mycelium_node.new_bells()) } {
 | `packets.blood` | sealing, and the packets of the interface |
 | `links.blood` | the sockets, settings, on and off |
 | `quic.c`, `quic/` | links over QUIC, with the libraries ngtcp2 and picotls |
-| `node.blood` | what a program uses |
+| `node.blood` | what an app uses |
 | `look.blood` | the state as plain values |
 | `count.blood` | the counting |
 | `wires.c`, `tun.c` | what only C can reach: OpenSSL, sockets, the interface |

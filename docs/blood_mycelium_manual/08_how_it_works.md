@@ -25,6 +25,6 @@ When a packet cannot go on, that node tells the sender, sealed too. The sender o
 
 A message is sent in parts of 1300 bytes. The other side confirms each part, and what is not confirmed is sent again. How many parts are under way grows as long as nothing is lost. At the end a hash of the whole is compared.
 
-## Inside the program
+## Inside the app
 
 One task does everything that comes over the links and from the interface. Who sends, does that at once on its own task. They share one state, behind one lock. More processor cores make it no faster today: see [Measured](09_measured.md).

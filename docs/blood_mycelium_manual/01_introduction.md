@@ -12,7 +12,7 @@ It is a compact node for the Mycelium network written in Blood. It speaks the sa
 <!-- mdbooklet:avoid-break-start -->
 | Term | Meaning |
 |---|---|
-| **node** | The `hmycelium` program running on one machine |
+| **node** | The `hmycelium` app running on one machine |
 | **key** | 32-byte X25519 public key (64 hex digits) identifying a node; its secret half never leaves the machine |
 | **address** | An IPv6 address in `400::/7` (starts with `4` or `5`) derived from the public key via BLAKE3 |
 | **link** | A direct TCP or QUIC connection between two neighbouring nodes |
@@ -48,7 +48,7 @@ It is a compact node for the Mycelium network written in Blood. It speaks the sa
 - **Use the overlay from any program** via the Linux TUN interface (`ssh`, browsers, databases, `ping6`): see [The Interface](03_interface.md).
 - **Send reliable encrypted messages** up to 16 MiB with request/reply topics — no interface and no root required: see [Messages](04_messages.md).
 - **Manage and automate nodes via RPC** through `hero_router` on domain `network`: see [Methods](05_methods.md).
-- **Embed a full node in Blood programs** directly with `lib/mycelium_node`: see [The Library](07_the_library.md).
+- **Embed a full node in Blood apps** directly with `lib/mycelium_node`: see [The Library](07_the_library.md).
 
 ## Current maturity
 
