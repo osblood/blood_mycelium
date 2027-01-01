@@ -48,7 +48,7 @@ pub shareable extern service Wires {
     pub fn tun_is(name: [u8], address: [u8]) -> i32 = "mycelium_tun_is"
     pub fn tun_keep(name: [u8], user: [u8]) -> i32 = "mycelium_tun_keep"
     priv fn tun_drop(name: [u8]) -> i32 = "mycelium_tun_drop"
-    priv fn tun_pair(mut out: [u8]) -> i32 = "mycelium_tun_pair"
+    pub fn tun_pair(mut out: [u8]) -> i32 = "mycelium_tun_pair"
     pub fn tun_read(fd: i32, mut out: [u8]) -> i64 = "mycelium_tun_read"
     pub fn tun_write(fd: i32, packet: [u8]) -> i64 = "mycelium_tun_write"
 }

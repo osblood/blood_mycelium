@@ -3,18 +3,22 @@ namespace node_program
 pub shareable extern service Udp {
     pub fn open(port: i32) -> i32 = "node_udp"
     pub fn port(fd: i32) -> i32 = "node_port"
-    priv fn recv(fd: i32, mut out: [u8]) -> i64 = "node_recv"
-    priv fn send(fd: i32, packets: [u8]) -> i32 = "node_send"
+    pub fn recv(fd: i32, mut out: [u8]) -> i64 = "node_recv"
+    pub fn send(fd: i32, packets: [u8]) -> i32 = "node_send"
     /// Calls on the own network over IPv4; those over IPv6 are in `mycelium_node.Wires`.
     pub fn ear4(port: i32) -> i32 = "node_ear4"
     pub fn call4(fd: i32, port: i32, call: [u8]) -> i32 = "node_call4"
     pub fn hear4(fd: i32, mut out: [u8], mut from: [u8]) -> i32 = "node_hear4"
+    /// The network interface with many packets at a time. `mycelium_node.Wires` gives it its address.
+    pub fn card(name: [u8]) -> i32 = "node_card"
+    pub fn card_read(fd: i32, mut out: [u8]) -> i64 = "node_card_read"
+    pub fn card_write(fd: i32, packets: [u8]) -> i32 = "node_card_write"
     pub fn us() -> i64 = "node_us"
     pub fn wall() -> i64 = "node_wall"
     priv fn make(path: [u8], bytes: [u8]) -> i32 = "node_keep"
 }
 priv const HEAD: u64 = 24
-pub const ROOM: u64 = 64 * 2072
+pub const ROOM: u64 = 16 * (65536 + 64 * HEAD)
 
 /// What came, in the order in which it came. `room` has ROOM bytes and is used again each time.
 pub fn take(fd: i32, mut room: Vec<u8>) -> Vec<(fast_relay.Endpoint, Vec<u8>)> needs { Udp } {
@@ -28,6 +32,9 @@ pub fn take(fd: i32, mut room: Vec<u8>) -> Vec<(fast_relay.Endpoint, Vec<u8>)> n
     }
     out
 }
+pub fn add_packet(mut b: std.bytes.Bytes, p: [u8]) { b.push_u16_be(p.len.to_u16()); b.push_bytes(p) }
+/// Gives the machine what `add_packet` put together.
+pub fn give_card(fd: i32, all: std.bytes.Bytes) needs { Udp } { if !all.is_empty() { let _ = Udp.card_write(fd, all.view_of()) } }
 pub fn send_all(fd: i32, all: Vec<supernode_net.Out>) needs { Udp } {
     if all.is_empty() { return () }
     let b = std.bytes.Bytes.with_capacity(all.len() * 200)

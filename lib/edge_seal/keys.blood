@@ -13,6 +13,9 @@ pub shareable extern service Crypto {
     priv fn cipher_end(h: i64) = "edge_cipher_end"
     priv fn seal(h: i64, n: u64, head: [u8], text: [u8], mut out: [u8]) -> i32 = "edge_seal"
     priv fn open(h: i64, n: u64, head: [u8], sealed: [u8], mut out: [u8]) -> i32 = "edge_open"
+    priv fn seal_all(jobs: [u8], all: [u8], mut out: [u8], mut good: [u8]) -> i32 = "edge_seal_all"
+    priv fn open_all(jobs: [u8], all: [u8], mut out: [u8], mut good: [u8]) -> i32 = "edge_open_all"
+    priv fn uncover(a: u64, b: u64, mut m: [u8]) -> i32 = "edge_uncover"
     priv fn random(mut out: [u8]) -> i32 = "edge_random"
 }
 

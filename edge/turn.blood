@@ -29,9 +29,9 @@ priv fn turn(me: edge_seal.Identity, board: std.sync.Mutex<Board>) needs { edge_
 
 /// What the network interface is, and why not.
 priv struct Card { name: str, fd: i32 = -1, trouble: str = "" }
-priv fn open_card(name: str, me: edge_seal.Address) -> Card needs { mycelium_node.Wires } {
+priv fn open_card(name: str, me: edge_seal.Address) -> Card needs { mycelium_node.Wires, node_program.Udp } {
     let n = std.bytes.of_str(name)
-    let fd = mycelium_node.Wires.tun_open(n)
+    let fd = node_program.Udp.card(n)
     if fd < 0 { return Card { name: name.clone(), trouble: match fd { -1 | -13 => "only root may make the interface $name: see `interface make`", -16 => "the interface $name is in use", -38 => "this machine has no such interfaces", _ => "the interface $name cannot be made: error ${-fd}" } } }
     let (own, net) = (address_bytes(me), address_bytes(NET))
     let bad = mycelium_node.Wires.tun_set(n, own, net, 7, MTU)
@@ -87,8 +87,19 @@ priv fn round(me: edge_seal.Identity, first: edge.Settings, version: u64, board:
         }
         for i in 0..std.num.max(n, 0).to_u64() {
             match std.bytes.load_u64_le(tokens, i * 8) {
-                UDP => for (from, m) in node_program.take(fd, mut room) { e.hear(from, m) },
-                TUN => for _ in 0..64 { let k = mycelium_node.Wires.tun_read(card.fd, mut one); if k <= 0 { break }; let _ = e.send(one[0..k.to_u64()]) },
+                UDP => {
+                    let k = node_program.Udp.recv(fd, mut room)
+                    if k > 0 { e.hear_many(mut room, k.to_u64()) }
+                    if card.fd >= 0 && e.plain_len > 0 { let _ = node_program.Udp.card_write(card.fd, e.plain[0..e.plain_len]) }
+                },
+                TUN => {
+                    let k = node_program.Udp.card_read(card.fd, mut room)
+                    if k > 0 {
+                        e.send_many(room, k.to_u64())
+                        node_program.send_all(fd, std.mem.take(mut e.out))
+                        if e.wire_len > 0 { let _ = node_program.Udp.send(fd, e.wire[0..e.wire_len]) }
+                    }
+                },
                 EAR4 => for _ in 0..16 {
                     let from: Vec<u8> = Vec.filled(16, 0u8)
                     let k = node_program.Udp.hear4(ear4, mut one, mut from)
@@ -105,10 +116,12 @@ priv fn round(me: edge_seal.Identity, first: edge.Settings, version: u64, board:
         }
         let due = e.now - ticked >= 100
         if due { ticked = e.now; e.tick() }
+        let up = std.bytes.Bytes.new()
         for p in std.mem.take(mut e.up) {
             if p[6] == ICMP { if echo_in(p, mark) is .Some((from, id)) { let (us, straight) = (e.us, e.is_straight(from)); board.with { mut b => came_back(mut b, from, id, us, straight) }; continue } }
-            if card.fd >= 0 { let _ = mycelium_node.Wires.tun_write(card.fd, p) }
+            if card.fd >= 0 { node_program.add_packet(mut up, p) }
         }
+        node_program.give_card(card.fd, up)
         for c in std.mem.take(mut e.calls) { if ear >= 0 { let _ = mycelium_node.Wires.call(ear, CALLS, c) }; if ear4 >= 0 { let _ = node_program.Udp.call4(ear4, CALLS, c) } }
         if due || fresh {
             let show = fresh || e.now - shown >= 500

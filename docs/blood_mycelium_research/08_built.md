@@ -46,6 +46,28 @@ So it grows with the number of supernodes, and not with its square. The four in 
 
 400 random networks were tested, with cables of all lengths, and with cables that break and heal: each way was found, and no packet went in a circle.
 
+## How fast an edge is
+
+With `iperf3`, one TCP connection, two edges in containers that reach each other straight:
+
+```chart
+type = "bar"
+title  = "One TCP connection between two edges, Gbit/s (higher is better)"
+height = 300
+x      = ["One packet at a time", "In pieces, one thread", "In pieces, two threads"]
+
+[[series]]
+name = "Gbit/s"
+data = [1.8, 15.7, 19.3]
+```
+
+**Encryption was never what made it slow.** It was 6% of the work. Nearly 90% was Linux, which handled each packet apart: once at the interface and once at the network.
+
+1. **Pieces.** Linux now gives the edge up to 64 KB of one connection at once, and the edge cuts it in packets, as a network card does. Packets that leave go to Linux together, and what comes in is put together again. On the network nothing changed: each packet is as before, and sealed by itself. An older Linux, or a card that cannot do it, still gets them one by one.
+2. **Threads.** After that, encryption and the code around it were two thirds of the work. So it is now done by two threads, when there are 24 packets or more at once. A thread gives each packet its number first, and looks for repeats afterwards, so the rules of the seal are the same.
+
+Four threads gave nothing more, and less on a busy machine: the first one waits for the slowest.
+
 ## What was tested
 
 Twenty supernodes and a hundred edges together, with all that can go wrong: [Simulated](09_simulated.md).
@@ -113,8 +135,8 @@ A supernode itself sees the addresses, as it has to know where to send.
 ## What is not good yet
 
 - **A supernode that starts has to check a million signatures: about two minutes on one core** (calculated). More cores, or keeping the table on disk, makes that short.
-- **XDP is faster than the app, but on virtual cables only when it has a processor of its own:** see [iperf3](10_iperf.md). With real cards it was not measured.
-- The edge has one thread, and seals one packet at a time. It is the limit: about 2 Gbit/s, also straight to a neighbour.
+- **Whether XDP is faster than the app on real network cards was not measured.** Between containers the app is often faster, as Linux hands it up to 64 packets as one piece: see [iperf3](10_iperf.md).
+- The supernode does its work in the app with one thread.
 - In a container, Linux lets packets of XDP wait unless the other end of the virtual cable has a program too: run `hmycelium_supernode cable NAME` on the machine.
 - The kernel does IPv4 between supernodes. Over IPv6 the app does it, and that was not tested with real sockets.
 - Anybody can connect to a supernode. There is no list of edges.

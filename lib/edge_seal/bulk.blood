@@ -1,0 +1,62 @@
+/// Many packets at once, sealed and opened by several threads. Here is what has to be done in order: each packet gets its number before, and is
+/// looked at for a repeat after. Only packets of keys that are in use go this way; all else goes one by one, as in talk.blood.
+namespace edge_seal
+
+/// What stands before each packet that goes out: 2 bytes for its length, its port, address and network, and the head of 48 bytes.
+pub const BEFORE: u64 = 72
+/// What a packet that goes out is longer than its text, with what stands before it.
+pub const OUTSIDE: u64 = BEFORE + MORE
+priv const HEAD: u64 = 48
+
+/// Packets that are to be sealed, or to be opened: one kind at a time.
+pub struct Bulk { priv jobs: std.bytes.Bytes = std.bytes.Bytes.new(), pub count: u64 = 0, pub good: Vec<u8> = [] }
+
+/// The text at `at` of what comes with `seal_all` is for this one. `before` is BEFORE bytes; `a` and `b` are the key of its cover, or 0. False: send it in the other way.
+pub fn Talk.seal_later(mut t: Talk, mut k: Bulk, before: [u8], a: u64, b: u64, at: u64, len: u64, out: u64, now: i64) -> bool {
+    if !t.is_up(now) || before.len != BEFORE { return false }
+    k.jobs.push_u64_le(t.now_[0].out.to_u64())
+    k.jobs.push_u64_le(t.now_[0].n)
+    for x in [t.now_[0].theirs, at.to_u32(), len.to_u32(), out.to_u32()] { k.jobs.push_u32_le(x) }
+    k.jobs.push_u64_le(a)
+    k.jobs.push_u64_le(b)
+    k.jobs.push_bytes(before)
+    k.count += 1
+    t.now_[0].n += 1
+    t.sent = now
+    true
+}
+/// The packet of `len` bytes at `at` of `all` is from this one, and its cover is off. Its number, when it can be opened so.
+pub fn Talk.open_later(t: Talk, mut k: Bulk, all: [u8], at: u64, len: u64, out: u64, now: i64) -> Option<u64> {
+    if len < HEAD + MORE || at + len > all.len || t.now_.is_empty() || !t.waiting.is_empty() || now - t.now_[0].since >= KEYS_FOR { return .None }
+    if all[at + HEAD] != DATA || std.bytes.load_u32_be(all, at + HEAD + 4) != t.now_[0].ours { return .None }
+    let n = std.bytes.load_u64_be(all, at + HEAD + 8)
+    k.jobs.push_u64_le(t.now_[0].in_.to_u64())
+    k.jobs.push_u64_le(n)
+    for x in [at.to_u32(), len.to_u32(), out.to_u32(), 0] { k.jobs.push_u32_le(x) }
+    k.count += 1
+    .Some(n)
+}
+/// It was opened and is right: whether it is the first time.
+pub fn Talk.is_first(mut t: Talk, n: u64, now: i64) -> bool {
+    if t.now_.is_empty() || !t.now_[0].seen.is_new(n) { return false }
+    t.now_[0].seen.add(n)
+    t.heard = now
+    true
+}
+pub fn bulk() -> Bulk { Bulk {} }
+priv fn Bulk.ready(mut k: Bulk) { if k.good.len() < k.count { k.good = Vec.filled(2 * k.count, 0u8) } }
+priv fn Bulk.ended(mut k: Bulk, yes: i32) { if yes < 0 { for i in 0..k.count { k.good[i] = 0 } }; k.jobs.clear(); k.count = 0 }
+/// Afterwards it is empty again, and `good` says of each whether it was done. What was not is zeros.
+pub fn Bulk.seal_all(mut k: Bulk, all: [u8], mut out: [u8]) needs { Crypto } {
+    k.ready()
+    let yes = Crypto.seal_all(k.jobs.view_of(), all, mut out, mut k.good.items.slice_mut(0, k.count))
+    k.ended(yes)
+}
+/// Each text with its length before it.
+pub fn Bulk.open_all(mut k: Bulk, all: [u8], mut out: [u8]) needs { Crypto } {
+    k.ready()
+    let yes = Crypto.open_all(k.jobs.view_of(), all, mut out, mut k.good.items.slice_mut(0, k.count))
+    k.ended(yes)
+}
+/// Takes the cover off the packet, as `fast_relay.uncover`.
+pub fn uncover_at(a: u64, b: u64, mut m: [u8]) -> bool needs { Crypto } { Crypto.uncover(a, b, mut m) == 0 }

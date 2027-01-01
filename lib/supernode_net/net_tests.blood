@@ -431,3 +431,113 @@ test "a neighbour that calls over IPv6 and IPv4 keeps one way, and IPv4 alone is
         assert b.neighbours()[0].at.is_four() && b.neighbours().len() == 1
     }
 }
+
+/// A packet of IPv6 with UDP, and `n` bytes of text that say which one it is.
+priv fn datagram(a: edge_seal.Address, b: edge_seal.Address, kind: u8, n: u64, seq: u64) -> Vec<u8> {
+    let p = std.bytes.Bytes.new()
+    p.push_u32_be(6 << 28)
+    p.push_u16_be(n.to_u16())
+    p.push_byte(kind)
+    p.push_byte(64)
+    a.put(mut p)
+    b.put(mut p)
+    for i in 0..n { p.push_byte(((seq * 31 + i) % 251).to_u8()) }
+    std.bytes.Bytes.into_vec(move p)
+}
+/// Packets with their lengths, out of `plain`, without those left out.
+priv fn taken(e: Edge) -> Vec<Vec<u8>> {
+    let (out, at): (Vec<Vec<u8>>, u64) = ([], 0)
+    while at < e.plain_len {
+        let len = std.bytes.load_u16_be(e.plain, at).to_u64()
+        if len > 0 { if e.plain[at + 2] != 0 { out.push(e.plain.slice(at + 2, at + 2 + len)) } }
+        at += 2 + len
+    }
+    out
+}
+/// What is on the wire, as it comes in at the other end: with the place it came from in front.
+priv fn arrives(wire: Vec<u8>, n: u64, from: fast_relay.Endpoint) -> Vec<Vec<u8>> {
+    let (out, at): (Vec<Vec<u8>>, u64) = ([], 0)
+    while at < n {
+        let len = std.bytes.load_u16_be(wire, at).to_u64()
+        let b = std.bytes.Bytes.new()
+        b.push_u16_be(len.to_u16())
+        b.push_u16_be(from.port)
+        b.push_u64_be(from.hi)
+        b.push_u64_be(from.lo)
+        b.push_u32_be(from.scope)
+        b.push_bytes(wire[at + 24..at + 24 + len])
+        out.push(std.bytes.Bytes.into_vec(move b))
+        at += 24 + len
+    }
+    out
+}
+priv fn joined(all: Vec<Vec<u8>>) -> Vec<u8> { let b = std.bytes.Bytes.new(); for x in all { b.push_bytes(x) }; std.bytes.Bytes.into_vec(move b) }
+
+test "many packets at once, by several threads, straight and over a supernode" (seed: u64) {
+    provide { edge_seal.Crypto } {
+        for lan in [0u64, 1] {
+            let n = net(2, 1, seed)
+            n.lan = [lan, lan]
+            n.run(3000)
+            n.say(0, 1, "first")
+            n.run(1000)
+            n.say(1, 0, "back")
+            n.run(1000)
+            assert n.got(1) == ["first"] && n.got(0) == ["back"]
+            let (a, b) = (n.edges[0].address(), n.edges[1].address())
+            for round in 0u64..6 {
+                let count = [1u64, 30, 200, 64, 500, 23][round]
+                let (room, sent): (std.bytes.Bytes, Vec<Vec<u8>>) = (std.bytes.Bytes.new(), [])
+                for i in 0..count {
+                    let p = datagram(a, b, 17, n.rng.below(1320), i)
+                    room.push_u16_be(p.len().to_u16())
+                    room.push_bytes(p)
+                    sent.push(p.clone())
+                    // Some that are not for the network, and may not stop the others.
+                    if i % 50 == 7 { room.push_u16_be(40); room.push_bytes(datagram(b, a, 17, 0, i)) }
+                }
+                let all = std.bytes.Bytes.into_vec(move room)
+                n.edges[0].send_many(all, all.len())
+                assert n.edges[0].out.is_empty()
+                // Each is as the plain way makes it, and the supernode takes it.
+                let (from, came): (fast_relay.Endpoint, Vec<Vec<u8>>) = (if lan == 0 { at_super(0) } else { at_edge(0) }, arrives(n.edges[0].wire, n.edges[0].wire_len, if lan == 0 { at_super(0) } else { at_edge(0) }))
+                assert came.len() == count
+                if lan == 0 { for i in 0..came.len() {
+                    let m = came[i].slice(24, came[i].len())
+                    let to = n.supers[0].relay.pass(at_edge(0), mut m)
+                    assert to == .Some(at_edge(1))
+                    came[i] = joined([came[i].slice(0, 24), m])
+                } }
+                // One is changed on the way, one comes twice, and one is from a stranger.
+                let (bad, twice) = (count / 2, count / 3)
+                let was = came[bad].len()
+                let list = came.clone()
+                if count > 1 { list[bad][was - 1] ^= 1 }
+                list.push(came[twice].clone())
+                let other = came[twice].clone()
+                other[23] ^= 1
+                other[19] ^= 1
+                list.push(other)
+                let whole = joined(list)
+                let refused = n.edges[1].counts.refused
+                n.edges[1].hear_many(mut whole, whole.len())
+                let got = taken(n.edges[1])
+                let want: Vec<Vec<u8>> = []
+                for i in 0..count { if count == 1 || i != bad { want.push(sent[i].clone()) } }
+                assert got == want
+                assert n.edges[1].counts.refused - refused == if count > 1 { 3 } else { 2 }
+                n.now += 10
+            }
+            // An echo needs a look, and is not among the others. What came before keys are there goes one by one.
+            let p = datagram(a, b, 58, 30, 1)
+            let one = std.bytes.Bytes.new()
+            one.push_u16_be(p.len().to_u16())
+            one.push_bytes(p)
+            let all = std.bytes.Bytes.into_vec(move one)
+            n.edges[0].send_many(all, all.len())
+            let m = arrives(n.edges[0].wire, n.edges[0].wire_len, at_edge(0))
+            if lan == 1 { let w = joined(m); n.edges[1].hear_many(mut w, w.len()); assert taken(n.edges[1]).is_empty() && n.edges[1].up == [p] }
+            n.end()
+        }
+    }
+}

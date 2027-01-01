@@ -10,23 +10,23 @@ For three and four supernodes some of them cannot reach each other, and the way 
 
 | Mbit/s that arrived | Without it | Straight | One | Two | Three | Four |
 |---|---|---|---|---|---|---|
-| TCP, one connection | 50,234 | 1,754 | 1,122 | 1,620 | 1,325 | 1,202 |
-| TCP, eight connections | 334,186 | 1,632 | 1,021 | 1,596 | 1,010 | 1,441 |
-| TCP, both ways at once | 92,820 | 1,990 | 1,218 | 1,619 | 1,208 | 1,462 |
-| UDP, 200 Mbit/s | 200 | 200 | 200 | 198 (0.699% lost) | 200 (0.175% lost) | 200 |
-| UDP, small packets, 50 Mbit/s | 50 | 50 | 50 | 50 | 50 | 50 (0.4% lost) |
-| UDP, as fast as it goes | 2,912 (0.049% lost) | 1,928 (70.992% lost) | 1,562 (72.33% lost) | 2,024 (71.363% lost) | 1,712 (73.65% lost) | 1,582 (74.953% lost) |
+| TCP, one connection | 45,538 | 19,148 | 7,063 | 9,054 | 5,001 | 9,446 |
+| TCP, eight connections | 313,852 | 17,102 | 6,951 | 7,953 | 5,077 | 7,305 |
+| TCP, both ways at once | 98,980 | 19,197 | 6,657 | 6,692 | 6,222 | 5,955 |
+| UDP, 200 Mbit/s | 200 | 200 | 200 | 200 | 200 | 200 |
+| UDP, small packets, 50 Mbit/s | 50 | 50 | 50 | 50 | 50 | 50 |
+| UDP, as fast as it goes | 2,924 (0.076% lost) | 7,060 (0.676% lost) | 6,957 (1.05% lost) | 6,769 (2.303% lost) | 6,304 (5.594% lost) | 4,274 (28.641% lost) |
 
 ## Passed on by the kernel (XDP)
 
 | Mbit/s that arrived | Without it | Straight | One | Two | Three | Four |
 |---|---|---|---|---|---|---|
-| TCP, one connection | 50,234 | 1,754 | 2,167 | 1,830 | 1,831 | 1,536 |
-| TCP, eight connections | 334,186 | 1,632 | 2,156 | 1,564 | 1,921 | 1,874 |
-| TCP, both ways at once | 92,820 | 1,990 | 2,168 | 1,365 | 2,210 | 2,180 |
-| UDP, 200 Mbit/s | 200 | 200 | 200 | 199 (0.235% lost) | 199 (0.231% lost) | 200 |
-| UDP, small packets, 50 Mbit/s | 50 | 50 | 50 (0.112% lost) | 50 (0.864% lost) | 50 (0.093% lost) | 50 (0.109% lost) |
-| UDP, as fast as it goes | 2,912 (0.049% lost) | 1,928 (70.992% lost) | 2,332 (64.194% lost) | 1,322 (75.245% lost) | 2,349 (63.342% lost) | 2,225 (64.39% lost) |
+| TCP, one connection | 45,538 | 19,148 | 4,255 | 5,039 | 5,151 | 2,477 |
+| TCP, eight connections | 313,852 | 17,102 | 5,544 | 5,859 | 5,892 | 4,205 |
+| TCP, both ways at once | 98,980 | 19,197 | 4,390 | 5,360 | 5,044 | 3,269 |
+| UDP, 200 Mbit/s | 200 | 200 | 200 | 200 | 200 | 198 (0.783% lost) |
+| UDP, small packets, 50 Mbit/s | 50 | 50 | 50 | 50 | 50 | 50 (0.645% lost) |
+| UDP, as fast as it goes | 2,924 (0.076% lost) | 7,060 (0.676% lost) | 5,339 (14.858% lost) | 5,786 (9.55% lost) | 5,638 (9.282% lost) | 5,158 (10.719% lost) |
 
 ```chart
 type   = "bar"
@@ -36,11 +36,11 @@ x      = ["one supernode", "two supernodes", "three supernodes", "four supernode
 
 [[series]]
 name = "passed on by the app"
-data = [1121.5, 1619.6, 1325.1, 1202.1]
+data = [7062.9, 9053.9, 5001.0, 9446.0]
 
 [[series]]
 name = "passed on by the kernel"
-data = [2166.7, 1830.1, 1831.2, 1536.0]
+data = [4254.8, 5039.2, 5151.3, 2477.0]
 ```
 
 ```chart
@@ -51,21 +51,22 @@ x      = ["one supernode", "two supernodes", "three supernodes", "four supernode
 
 [[series]]
 name = "passed on by the app"
-data = [1021.4, 1596.5, 1009.9, 1441.0]
+data = [6950.8, 7953.3, 5076.7, 7305.1]
 
 [[series]]
 name = "passed on by the kernel"
-data = [2155.8, 1563.6, 1921.4, 1874.2]
+data = [5543.8, 5858.7, 5891.9, 4204.6]
 ```
 
 | Ping there and back | One | Two | Three | Four |
 |---|---|---|---|---|
-| By the app | 0.20 ms | 0.14 ms | 0.11 ms | 0.29 ms |
-| By the kernel | 0.08 ms | 0.19 ms | 0.37 ms | 0.12 ms |
+| By the app | 0.08 ms | 0.11 ms | 0.14 ms | 0.16 ms |
+| By the kernel | 0.08 ms | 0.10 ms | 0.11 ms | 1.12 ms |
 
 - **Without it** is the Docker network alone, with large packets that Linux never cuts. **Straight** is two edges that found each other on the same network.
 - **As fast as it goes** sends more than can be handled, so much is lost: that is the test. What counts is what arrived.
-- **The kernel's work has threads of its own here.** On virtual cables Linux else does it with the processor of who sends, and then the sender is slower: some 1.1 Gbit/s over two supernodes. A real supernode is another machine.
-- **The edge is the limit**, also without a supernode between them: it seals each packet, and has one thread.
-- **Lost** counts what `iperf3` did not get, also what came out of the interface and what it was too late to take. At 200 Mbit/s that was 558 of 558 lost packets in this run; with small packets our network lost at most 0.8% itself.
+- **The kernel's work has threads of its own here.** On virtual cables Linux else does it with the processor of who sends, and then the sender is slower. A real supernode is another machine.
+- **Here the app is often faster than the kernel, and that says little about real machines.** Between containers Linux hands over up to 64 packets as one piece, and the app passes them on so. XDP sees each packet alone, as it is on a real cable, and the edge that gets them too.
+- **The edge is the limit**, also without a supernode between them: two threads seal and open packets, and one does all else. Packets go through Linux in pieces of up to 64, on the interface and on the network; each is still sealed by itself.
+- **Lost** counts what `iperf3` did not get, also what came out of the interface and what it was too late to take. At 200 Mbit/s that was 287 of 326 lost packets in this run; with small packets our network lost at most 0.6% itself.
 - Each test takes 2 seconds. Other work runs on this machine, and from run to run a number can differ by a third or more.

@@ -131,8 +131,9 @@ For three and four supernodes some of them cannot reach each other, and the way 
 
 - **Without it** is the Docker network alone, with large packets that Linux never cuts. **Straight** is two edges that found each other on the same network.
 - **As fast as it goes** sends more than can be handled, so much is lost: that is the test. What counts is what arrived.
-- **The kernel's work has threads of its own here.** On virtual cables Linux else does it with the processor of who sends, and then the sender is slower: some 1.1 Gbit/s over two supernodes. A real supernode is another machine.
-- **The edge is the limit**, also without a supernode between them: it seals each packet, and has one thread.
+- **The kernel's work has threads of its own here.** On virtual cables Linux else does it with the processor of who sends, and then the sender is slower. A real supernode is another machine.
+- **Here the app is often faster than the kernel, and that says little about real machines.** Between containers Linux hands over up to 64 packets as one piece, and the app passes them on so. XDP sees each packet alone, as it is on a real cable, and the edge that gets them too.
+- **The edge is the limit**, also without a supernode between them: two threads seal and open packets, and one does all else. Packets go through Linux in pieces of up to 64, on the interface and on the network; each is still sealed by itself.
 - **Lost** counts what `iperf3` did not get, also what came out of the interface and what it was too late to take. At 200 Mbit/s that was {late} of {gone} lost packets in this run; with small packets our network lost at most {small:.1f}% itself.
 - Each test takes {SECS} seconds. Other work runs on this machine, and from run to run a number can differ by a third or more.
 """)

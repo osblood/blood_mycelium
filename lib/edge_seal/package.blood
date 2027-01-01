@@ -4,7 +4,7 @@ Package {
     // X25519, Ed25519, AES-256-GCM and SHA-256 are those of OpenSSL 3. On macOS its headers and library stand in openssl/.
     ffi: Ffi {
         symbols: ["edge_*"]
-        common: Link { c_sources: ["seal.c"], libs: ["crypto"] }
+        common: Link { c_sources: ["seal.c", "bulk.c"], libs: ["crypto"] }
         macos: Link { include_dirs: ["openssl/include"], lib_dirs: ["openssl/lib"] }
     }
 }

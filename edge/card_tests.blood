@@ -1,0 +1,77 @@
+/// The interface with many packets at a time: what is put together has to come apart again as it was. Over two files that are joined, so without rights.
+namespace hmycelium_edge
+
+priv fn sum16(mut s: u64, b: [u8]) { for i in 0..b.len { s += if i % 2 == 0 { b[i].to_u64() << 8 } else { b[i].to_u64() } } }
+/// A packet with a right sum. TCP when `tcp`, with 12 bytes of options.
+priv fn packet_of(tcp: bool, port: u16, seq: u32, ack: u32, flags: u8, n: u64, first: u8) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let head: u64 = if tcp { 32 } else { 8 }
+    b.push_u32_be(6 << 28)
+    b.push_u16_be((head + n).to_u16())
+    b.push_byte(if tcp { 6u8 } else { 17u8 })
+    b.push_byte(64)
+    for i in 0u64..4 { b.push_u64_be(0x0600000000000000 + i * 77) }
+    b.push_u16_be(port)
+    b.push_u16_be(5201)
+    if tcp {
+        b.push_u32_be(seq)
+        b.push_u32_be(ack)
+        b.push_byte(0x80)
+        b.push_byte(flags)
+        b.push_u16_be(500)
+        b.push_u32_be(0)
+        for _ in 0..3 { b.push_u32_be(0x01010101) }
+    } else { b.push_u16_be((8 + n).to_u16()); b.push_u16_be(0) }
+    for i in 0..n { b.push_byte(((first.to_u64() + i * 7) % 256).to_u8()) }
+    let p = std.bytes.Bytes.into_vec(move b)
+    let s: u64 = head + n + if tcp { 6 } else { 17 }
+    sum16(mut s, p[8..p.len()])
+    while s >> 16 != 0 { s = (s & 0xffff) + (s >> 16) }
+    let c = (s ^ 0xffff).to_u16()
+    let at: u64 = if tcp { 56 } else { 46 }
+    std.bytes.store_u16_be_slice(mut p, at, if c == 0 && !tcp { 0xffffu16 } else { c })
+    p
+}
+priv fn lined(all: Vec<Vec<u8>>) -> Vec<u8> { let b = std.bytes.Bytes.new(); for p in all { node_program.add_packet(mut b, p) }; std.bytes.Bytes.into_vec(move b) }
+
+test "packets are put together for the machine, and come apart as they were" (seed: u64) {
+    provide { mycelium_node.Wires, node_program.Udp } {
+        let two: Vec<u8> = Vec.filled(8, 0u8)
+        assert mycelium_node.Wires.tun_pair(mut two) == 0
+        let (x, y) = (std.bytes.load_u32_le(two, 0).to_i32(), std.bytes.load_u32_le(two, 4).to_i32())
+        let (r, room, piece): (std.rand.Rng, Vec<u8>, Vec<u8>) = (std.rand.seeded(seed), Vec.filled(node_program.ROOM, 0u8), Vec.filled(70000, 0u8))
+        // On a machine that is not Linux there is no such interface.
+        if node_program.Udp.card_read(y, mut room) == -38 { return () }
+        // Twenty that belong together are one piece, in TCP and in UDP.
+        for tcp in [true, false] {
+            let all: Vec<Vec<u8>> = []
+            for i in 0u64..20 { all.push(packet_of(tcp, 99, 4294960000 + (i * 1001 % 7000).to_u32(), 5, 0x10, 1001, i.to_u8())) }
+            if tcp { all.clear(); for i in 0u64..20 { all.push(packet_of(true, 99, 1000 + (i * 1001).to_u32(), 5, 0x10, 1001, i.to_u8())) } }
+            assert node_program.Udp.card_write(x, lined(all)) == 20
+            assert mycelium_node.Wires.tun_read(y, mut piece) == 10 + 40 + (if tcp { 32 } else { 8 }) + 20020
+            assert mycelium_node.Wires.tun_read(y, mut piece) < 0
+        }
+        // All kinds after each other.
+        for _ in 0..40 {
+            let (all, seq): (Vec<Vec<u8>>, u32) = ([], 7)
+            let (tcp, n, ack) = (r.below(3) > 0, 1 + r.below(1200), 5u32)
+            for i in 0u64..30 {
+                let len = if r.below(8) == 0 { 1 + r.below(n) } else { n }
+                if r.below(12) == 0 { ack += 1 }
+                if r.below(12) == 0 { seq += 3 }
+                let p = packet_of(if r.below(15) == 0 { !tcp } else { tcp }, 40 + r.below(12).to_u16() / 11, seq, ack, if r.below(9) == 0 { 0x18u8 } else if r.below(20) == 0 { 0x11u8 } else { 0x10u8 }, len, i.to_u8())
+                // With a wrong sum it stays what it is, and alone.
+                if r.below(20) == 0 { p[p.len() - 1] ^= 1 }
+                seq += len.to_u32()
+                all.push(p)
+            }
+            let want = lined(all)
+            assert node_program.Udp.card_write(x, want) == 30
+            let (got, k): (Vec<u8>, i64) = ([], node_program.Udp.card_read(y, mut room))
+            while k > 0 { for v in room[0..k.to_u64()] { got.push(v) }; k = node_program.Udp.card_read(y, mut room) }
+            assert got == want
+        }
+        mycelium_node.Wires.shut(x)
+        mycelium_node.Wires.shut(y)
+    }
+}

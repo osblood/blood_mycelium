@@ -69,13 +69,8 @@ int32_t edge_hmac(const uint8_t *key, size_t key_len, const uint8_t *text, size_
     return out_len == 32 && HMAC(EVP_sha256(), key, (int)key_len, text, text_len, out, &n) && n == 32 ? 0 : 1;
 }
 
-/* A key that stays set up, for one direction; 0 when it cannot be. Not for two threads at once. */
-int64_t edge_cipher(const uint8_t *key, size_t key_len, int32_t seals) {
-    EVP_CIPHER_CTX *c = key_len == 32 ? EVP_CIPHER_CTX_new() : NULL;
-    if (c && EVP_CipherInit_ex(c, EVP_aes_256_gcm(), NULL, key, NULL, seals ? 1 : 0) != 1) { EVP_CIPHER_CTX_free(c); c = NULL; }
-    return (int64_t)(intptr_t)c;
-}
-void edge_cipher_end(int64_t h) { EVP_CIPHER_CTX_free((EVP_CIPHER_CTX *)(intptr_t)h); }
+/* What OpenSSL needs for a key that stays set up: see bulk.c. */
+EVP_CIPHER_CTX *edge_context(int64_t h, int t);
 
 /* The nonce of Noise for AES-GCM: four zeros, and the number with its high byte first. */
 static void nonce_of(uint64_t n, uint8_t *out) {
@@ -84,7 +79,7 @@ static void nonce_of(uint64_t n, uint8_t *out) {
 }
 /* `head` is not hidden, but may not change. `out` gets the text and its tag. */
 int32_t edge_seal(int64_t h, uint64_t n, const uint8_t *head, size_t head_len, const uint8_t *text, size_t len, uint8_t *out, size_t out_len) {
-    EVP_CIPHER_CTX *c = (EVP_CIPHER_CTX *)(intptr_t)h;
+    EVP_CIPHER_CTX *c = edge_context(h, 0);
     uint8_t nonce[12];
     int k = 0;
     if (!c || len > 65535 || head_len > 65535 || out_len != len + TAG) return 1;
@@ -95,7 +90,7 @@ int32_t edge_seal(int64_t h, uint64_t n, const uint8_t *head, size_t head_len, c
 }
 /* Nothing of a text that is not right is given away. */
 int32_t edge_open(int64_t h, uint64_t n, const uint8_t *head, size_t head_len, const uint8_t *in, size_t in_len, uint8_t *out, size_t out_len) {
-    EVP_CIPHER_CTX *c = (EVP_CIPHER_CTX *)(intptr_t)h;
+    EVP_CIPHER_CTX *c = edge_context(h, 0);
     uint8_t nonce[12];
     int k = 0;
     if (!c || in_len < TAG || in_len > 65535 + TAG || head_len > 65535 || out_len != in_len - TAG) return 1;

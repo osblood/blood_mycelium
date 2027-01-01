@@ -127,7 +127,7 @@ The first run had the same network and the same faults. Then these were repaired
 """ + "\n".join(f'| {c["what"]} | {c["ours_mbit"]:,.0f} Mbit/s | {"%s Mbit/s" % n(round(c["bare_mbit"])) if "bare_mbit" in c else "not possible: NAT"} |' for c in b["cases"]) + f"""
 | 50 connections at once, together | {n(b["together"]["mbit"])} Mbit/s | |
 
-In a home the processor is the limit: one edge has one thread. Far apart, one lost packet decides how fast TCP goes, and each test takes five seconds: those numbers differ much from run to run.
+In a home the processor is the limit. Far apart, one lost packet decides how fast TCP goes, and each test takes five seconds: those numbers differ much from run to run.
 
 ## What this does not show
 

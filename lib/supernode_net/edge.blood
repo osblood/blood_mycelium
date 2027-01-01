@@ -74,8 +74,12 @@ pub struct Edge {
     pub links: Vec<Link> = [], priv far: Vec<Far> = [],
     priv peers: Vec<Peer> = [], priv peer_at: std.SecureMap<edge_seal.Address, u64>, priv around: std.SecureMap<edge_seal.Address, Neighbour>,
     priv row: Option<Row> = .None, priv signed_at: i64 = 0, pub counter: u64 = 0,
+    /// Packets for the network, ready to send: see `send_many`. And those for the machine, each with its length before it: see `hear_many`.
+    pub wire: Vec<u8> = [], pub wire_len: u64 = 0, pub plain: Vec<u8> = [], pub plain_len: u64 = 0, priv bulk: edge_seal.Bulk = edge_seal.bulk(), priv open: Vec<Opening> = [],
     priv nonce: u64 = 0, priv probed: i64 = 0, priv closer_at: i64 = 0, priv listed: i64 = 0, priv called: i64 = 0, priv moved: i64 = 0, priv calls_made: u64 = 0, priv tokens: u64 = NEW_PEERS_A_SECOND, priv filled: i64 = 0,
 }
+/// A packet that the threads open: of which peer, its number, where its text comes, and from where it came straight.
+@derive(std.Copy) priv struct Opening { peer: u64, n: u64, at: u64, straight: Option<fast_relay.Endpoint> }
 pub fn edge_of(me: edge_seal.Identity, key: std.crypto.SipKey) -> Edge needs { edge_seal.Crypto } {
     let nonce = std.bytes.load_u64_be(edge_seal.random(8) ?? Vec.filled(8, 0u8), 0)
     Edge { me: me.clone(), nonce, peer_at: std.SecureMap.with_key(key), around: std.SecureMap.with_key(key) }
@@ -268,6 +272,109 @@ priv fn Edge.hear_edge(mut e: Edge, h: fast_relay.Head, body: [u8], straight: Op
     e.counts.received += 1
     e.up.push(move text)
 }
+
+// The same for many at once. What is not simple goes the way above.
+
+priv const ICMP: u8 = 58
+/// Where one packet goes, and with what before it.
+priv struct Lane { dst: edge_seal.Address, peer: u64, before: Vec<u8>, key: fast_relay.TagKey, straight: bool }
+priv fn Edge.road_to(mut e: Edge, dst: edge_seal.Address) -> Option<Lane> needs { edge_seal.Crypto } {
+    let .Some(i) = e.peer_at.get_cloned(dst) else { return .None }
+    if e.peers[i].talks.is_empty() || !e.peers[i].talks[0].is_up(e.now) { return .None }
+    let straight = e.peers[i].direct_at != 0 && e.now - e.peers[i].direct_at < DIRECT_FOR
+    // While it is tried whether a neighbour can be reached straight, each packet goes both ways.
+    if !straight { if e.around.get_view(dst) is .Some(n) { if e.now - n.heard < CALLED_FOR { return .None } } }
+    if !straight && (e.links.is_empty() || !e.links[0].theirs.is_set()) { return .None }
+    let at = if straight { e.peers[i].direct } else { e.links[0].at }
+    let b = std.bytes.Bytes.with_capacity(edge_seal.BEFORE)
+    b.push_u16_be(0)
+    b.push_u16_be(at.port)
+    b.push_u64_be(at.hi)
+    b.push_u64_be(at.lo)
+    b.push_u32_be(at.scope)
+    let head = if straight { fast_relay.Head { kind: fast_relay.DIRECT, dst, src: e.address() } } else { fast_relay.Head { kind: fast_relay.PACKET, from: e.links[0].talk.told, dst, src: e.address() } }
+    b.push_bytes(fast_relay.packet(head, fast_relay.TagKey {}, []))
+    .Some(Lane { dst, peer: i, before: std.bytes.Bytes.into_vec(move b), key: if straight { fast_relay.TagKey {} } else { e.links[0].theirs }, straight })
+}
+/// All packets in the first `n` bytes of `room`, each with its length before it. What can go at once is then in `wire`: send `out` first, and after that the `wire_len` bytes.
+pub fn Edge.send_many(mut e: Edge, room: Vec<u8>, n: u64) needs { edge_seal.Crypto } {
+    e.wire_len = 0
+    let (at, me): (u64, edge_seal.Address) = (0, e.address())
+    let road: Option<Lane> = .None
+    while at + 2 <= n {
+        let (p, len) = (at + 2, std.bytes.load_u16_be(room, at).to_u64())
+        at = p + len
+        if at > n { break }
+        if len < 40 { continue }
+        let (src, dst) = (edge_seal.address_at(room, p + 8), edge_seal.address_at(room, p + 24))
+        let fits = if road is .Some(r) { r.dst == dst } else { false }
+        if !fits { road = if room[p] >> 4 == 6 && src == me && dst != me && e.may(dst) { e.road_to(dst) } else { .None } }
+        let done = false
+        if road is .Some(r) { if src == me && room[p] >> 4 == 6 {
+            done = e.peers[r.peer].talks[0].seal_later(mut e.bulk, r.before, r.key.a, r.key.b, p, len, e.wire_len, e.now)
+            if done { e.wire_len += edge_seal.OUTSIDE + len; e.peers[r.peer].used = e.now; e.counts.sent += 1; if r.straight { e.peers[r.peer].direct_sent = e.now; e.counts.sent_direct += 1 } }
+        } }
+        if !done { road = .None; let _ = e.send(room[p..at]) }
+    }
+    if e.wire.len() < e.wire_len { e.wire = Vec.filled(e.wire_len + e.wire_len / 2, 0u8) }
+    if e.wire_len > 0 { e.bulk.seal_all(room, mut e.wire) }
+}
+/// All that came, as `node_program` gives it: before each packet its length, port, address and network. Afterwards the texts are in `plain`, and what needs a look in `up`.
+pub fn Edge.hear_many(mut e: Edge, mut room: Vec<u8>, n: u64) needs { edge_seal.Crypto } {
+    e.plain_len = 0
+    if e.plain.len() < n { e.plain = Vec.filled(n + n / 2, 0u8) }
+    let (at, me): (u64, edge_seal.Address) = (0, e.address())
+    let last: Option<(edge_seal.Address, u64)> = .None
+    while at + 24 <= n {
+        let (p, len) = (at + 24, std.bytes.load_u16_be(room, at).to_u64())
+        let from = fast_relay.Endpoint { hi: std.bytes.load_u64_be(room, at + 4), lo: std.bytes.load_u64_be(room, at + 12), port: std.bytes.load_u16_be(room, at + 2), scope: std.bytes.load_u32_be(room, at + 20) }
+        at = p + len
+        if at > n { break }
+        let kind = if len >= fast_relay.COVERED && room[p] == fast_relay.MAGIC { room[p + 1] } else { 0 }
+        if kind != fast_relay.PACKET && kind != fast_relay.DIRECT { e.open_them(room); last = .None; e.hear(from, room[p..at]); continue }
+        if kind == fast_relay.PACKET {
+            let k = fast_relay.TagKey {}
+            for l in e.links { if l.at == from { k = l.ours } }
+            if !edge_seal.uncover_at(k.a, k.b, mut room.items.slice_mut(p, at)) { e.counts.refused += 1; continue }
+        }
+        let .Some(h) = fast_relay.head_at(room[p..at]) else { continue }
+        let straight: Option<fast_relay.Endpoint> = if kind == fast_relay.DIRECT { .Some(from) } else { .None }
+        let fits = if last is .Some((a, _)) { a == h.src } else { false }
+        if !fits { last = if h.src != me && e.may(h.src) { if e.peer_at.get_cloned(h.src) is .Some(i) { .Some((h.src, i)) } else { .None } } else { .None } }
+        if last is .Some((_, i)) { if h.dst == me && !e.peers[i].talks.is_empty() {
+            if e.peers[i].talks[0].open_later(mut e.bulk, room, p, len, e.plain_len, e.now) is .Some(number) {
+                e.open.push(Opening { peer: i, n: number, at: e.plain_len, straight })
+                e.plain_len += 2 + len - fast_relay.HEAD - edge_seal.MORE
+                continue
+            }
+        } }
+        // This can change the keys, or who is there: what came before it is done first.
+        e.open_them(room)
+        last = .None
+        e.hear_edge(h, room[p + fast_relay.HEAD..at], straight)
+    }
+    e.open_them(room)
+}
+priv fn Edge.open_them(mut e: Edge, room: Vec<u8>) needs { edge_seal.Crypto } {
+    if e.open.is_empty() { return () }
+    e.bulk.open_all(room, mut e.plain)
+    let me = e.address()
+    for k in 0..e.open.len() {
+        let (o, good) = (e.open[k], e.bulk.good[k] == 1)
+        if !good || !e.peers[o.peer].talks[0].is_first(o.n, e.now) { e.counts.refused += 1; e.leave_out(o.at); continue }
+        if o.straight is .Some(from) { e.peers[o.peer].direct = from; e.peers[o.peer].direct_at = e.now }
+        let (p, len) = (o.at + 2, std.bytes.load_u16_be(e.plain, o.at).to_u64())
+        if len == 0 { continue }
+        e.peers[o.peer].used = e.now
+        // What comes out has to be from the one whose seal it was, and for us.
+        if len < 40 || e.plain[p] >> 4 != 6 || edge_seal.address_at(e.plain, p + 8) != e.peers[o.peer].who || edge_seal.address_at(e.plain, p + 24) != me { e.counts.refused += 1; e.leave_out(o.at); continue }
+        e.counts.received += 1
+        if e.plain[p + 6] == ICMP { e.up.push(e.plain.slice(p, p + len)); e.leave_out(o.at) }
+    }
+    e.open.clear()
+}
+/// Its length stays, so that the next one is found. Nobody takes a packet that begins with zero.
+priv fn Edge.leave_out(mut e: Edge, at: u64) { if std.bytes.load_u16_be(e.plain, at) > 0 { e.plain[at + 2] = 0 } }
 
 // Supernodes.
 

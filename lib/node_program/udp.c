@@ -12,9 +12,21 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <netinet/udp.h>
+#ifndef UDP_SEGMENT
+#define UDP_SEGMENT 103
+#endif
+#ifndef UDP_GRO
+#define UDP_GRO 104
+#endif
+#endif
 #define MANY 64
 #define MOST 2048
 #define HEAD 24
+/* Linux gives packets of one sender as one piece when it can, and takes them so: that is most of the speed. One piece has at most 64 packets. */
+#define PIECE 65536
+#define SLOT (PIECE + 64 * HEAD)
 
 int32_t node_udp(int32_t port) {
     int fd = socket(AF_INET6, SOCK_DGRAM, 0), no = 0, big = 8 << 20;
@@ -29,6 +41,10 @@ int32_t node_udp(int32_t port) {
 #else
     setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
 #endif
+#ifdef __linux__
+    int yes = 1;
+    setsockopt(fd, IPPROTO_UDP, UDP_GRO, &yes, sizeof yes); /* an older Linux gives them one by one */
+#endif
     if (bind(fd, (struct sockaddr *)&at, sizeof at)) { int e = errno; close(fd); return -e; }
     return fd;
 }
@@ -38,19 +54,31 @@ static void head(uint8_t *b, size_t len, const struct sockaddr_in6 *a) {
     uint16_t l = htons((uint16_t)len); uint32_t s = htonl(a->sin6_scope_id);
     memcpy(b, &l, 2); memcpy(b + 2, &a->sin6_port, 2); memcpy(b + 4, &a->sin6_addr, 16); memcpy(b + 20, &s, 4);
 }
-/* What came, up to 64 packets: how many bytes of `out`. 0: nothing. */
+/* What came, 64 packets or some more: how many bytes of `out`, which has room for 16 pieces. 0: nothing. */
 int64_t node_recv(int32_t fd, uint8_t *out, size_t len) {
     size_t at = 0;
 #ifdef __linux__
-    static __thread uint8_t room[MANY][MOST];
-    struct sockaddr_in6 from[MANY]; struct iovec v[MANY]; struct mmsghdr m[MANY];
-    if (len < MANY * (MOST + HEAD)) return -EINVAL;
-    for (int i = 0; i < MANY; i++) { v[i] = (struct iovec){room[i], MOST}; m[i].msg_hdr = (struct msghdr){.msg_name = &from[i], .msg_namelen = sizeof from[i], .msg_iov = &v[i], .msg_iovlen = 1}; }
-    int n = recvmmsg(fd, m, MANY, MSG_DONTWAIT, NULL);
-    if (n < 0) return errno == EAGAIN || errno == EINTR ? 0 : -errno;
-    for (int i = 0; i < n; i++) {
-        if (m[i].msg_hdr.msg_flags & MSG_TRUNC) continue;
-        head(out + at, m[i].msg_len, &from[i]); memcpy(out + at + HEAD, room[i], m[i].msg_len); at += HEAD + m[i].msg_len;
+    enum { N = 16 };
+    struct sockaddr_in6 from[N]; struct iovec v[N]; struct mmsghdr m[N];
+    union { struct cmsghdr h; uint8_t b[CMSG_SPACE(sizeof(int))]; } c[N];
+    if (len < N * (size_t)SLOT) return -EINVAL;
+    for (int all = 0; all < MANY;) {
+        /* Each piece is put so far on that its packets can move to the front one after the other, with their heads before them. */
+        int room = (int)((len - at) / SLOT); if (room > N) room = N;
+        if (room == 0) break;
+        for (int i = 0; i < room; i++) {
+            v[i] = (struct iovec){out + at + (size_t)i * SLOT + 64 * HEAD, PIECE};
+            m[i].msg_hdr = (struct msghdr){.msg_name = &from[i], .msg_namelen = sizeof from[i], .msg_iov = &v[i], .msg_iovlen = 1, .msg_control = c[i].b, .msg_controllen = sizeof c[i].b};
+        }
+        int n = recvmmsg(fd, m, (unsigned)room, MSG_DONTWAIT, NULL);
+        if (n < 0) { if (at || errno == EAGAIN || errno == EINTR) break; return -errno; }
+        for (int i = 0; i < n; i++) {
+            size_t left = m[i].msg_len, each = left; const uint8_t *b = v[i].iov_base;
+            for (struct cmsghdr *h = CMSG_FIRSTHDR(&m[i].msg_hdr); h; h = CMSG_NXTHDR(&m[i].msg_hdr, h)) if (h->cmsg_level == IPPROTO_UDP && h->cmsg_type == UDP_GRO) { int g; memcpy(&g, CMSG_DATA(h), sizeof g); if (g > 0) each = (size_t)g; }
+            if ((m[i].msg_hdr.msg_flags & MSG_TRUNC) || each > MOST || (each && left > 64 * each)) continue;
+            while (left) { size_t k = left < each ? left : each; memmove(out + at + HEAD, b, k); head(out + at, k, &from[i]); at += HEAD + k; b += k; left -= k; all++; }
+        }
+        if (n < room) break;
     }
 #else
     for (int i = 0; i < MANY && at + HEAD + MOST <= len; i++) {
@@ -64,26 +92,49 @@ int64_t node_recv(int32_t fd, uint8_t *out, size_t len) {
 }
 /* How many of them went. One that cannot go is left out: the network may lose packets. */
 int32_t node_send(int32_t fd, const uint8_t *b, size_t len) {
+    enum { MOST_AT_ONCE = 256 };
     size_t at = 0; int sent = 0;
-    while (at + HEAD <= len) {
-        struct sockaddr_in6 to[MANY]; struct iovec v[MANY]; int n = 0;
 #ifdef __linux__
-        struct mmsghdr m[MANY];
+    /* After a piece that could not go as one: so many calls without trying it again. */
+    static __thread int singly;
+    if (singly) singly--;
 #endif
-        for (; n < MANY && at + HEAD <= len; n++) {
+    while (at + HEAD <= len) {
+        struct sockaddr_in6 to[MOST_AT_ONCE]; struct iovec v[MOST_AT_ONCE]; int n = 0;
+        for (; n < MOST_AT_ONCE && at + HEAD <= len; n++) {
             uint16_t l; uint32_t s;
             memcpy(&l, b + at, 2); memcpy(&s, b + at + 20, 4); l = ntohs(l);
             if (at + HEAD + l > len) return sent;
             to[n] = (struct sockaddr_in6){.sin6_family = AF_INET6, .sin6_scope_id = ntohl(s)};
             memcpy(&to[n].sin6_port, b + at + 2, 2); memcpy(&to[n].sin6_addr, b + at + 4, 16);
             v[n] = (struct iovec){(void *)(b + at + HEAD), l};
-#ifdef __linux__
-            m[n].msg_hdr = (struct msghdr){.msg_name = &to[n], .msg_namelen = sizeof to[n], .msg_iov = &v[n], .msg_iovlen = 1};
-#endif
             at += HEAD + l;
         }
 #ifdef __linux__
-        for (int d = 0; d < n;) { int k = sendmmsg(fd, m + d, (unsigned)(n - d), MSG_DONTWAIT); if (k > 0) { sent += k; d += k; } else if (errno != EINTR) d++; }
+        /* Packets after each other, to the same place and of the same length, are one piece; the last may be shorter. */
+        struct mmsghdr m[MOST_AT_ONCE]; union { struct cmsghdr h; uint8_t b[CMSG_SPACE(sizeof(uint16_t))]; } c[MOST_AT_ONCE]; int k = 0;
+        for (int i = 0; i < n; k++) {
+            int j = i + 1; size_t sum = v[i].iov_len, each = sum;
+            while (!singly && j < n && j - i < 64 && v[j - 1].iov_len == each && v[j].iov_len <= each && v[j].iov_len && sum + v[j].iov_len <= 65000 && memcmp(&to[i], &to[j], sizeof to[i]) == 0) sum += v[j++].iov_len;
+            m[k].msg_hdr = (struct msghdr){.msg_name = &to[i], .msg_namelen = sizeof to[i], .msg_iov = &v[i], .msg_iovlen = (size_t)(j - i)};
+            if (j - i > 1) {
+                uint16_t g = (uint16_t)each;
+                m[k].msg_hdr.msg_control = c[k].b; m[k].msg_hdr.msg_controllen = sizeof c[k].b;
+                c[k].h = (struct cmsghdr){.cmsg_len = CMSG_LEN(sizeof g), .cmsg_level = IPPROTO_UDP, .cmsg_type = UDP_SEGMENT}; memcpy(CMSG_DATA(&c[k].h), &g, sizeof g);
+            }
+            i = j;
+        }
+        for (int d = 0; d < k;) {
+            int r = sendmmsg(fd, m + d, (unsigned)(k - d), MSG_DONTWAIT);
+            if (r > 0) { for (int i = 0; i < r; i++) sent += (int)m[d + i].msg_hdr.msg_iovlen; d += r; continue; }
+            if (errno == EINTR) continue;
+            /* A card that makes no sums cannot do it, nor can an older Linux: then one by one. Nothing is to be repeated when it is only full. */
+            if (m[d].msg_hdr.msg_iovlen > 1 && errno != EAGAIN && errno != ENOBUFS) {
+                singly = 1000;
+                for (size_t i = 0; i < m[d].msg_hdr.msg_iovlen; i++) if (sendto(fd, m[d].msg_hdr.msg_iov[i].iov_base, m[d].msg_hdr.msg_iov[i].iov_len, MSG_DONTWAIT, m[d].msg_hdr.msg_name, m[d].msg_hdr.msg_namelen) >= 0) sent++;
+            }
+            d++;
+        }
 #else
         for (int i = 0; i < n; i++) if (sendto(fd, v[i].iov_base, v[i].iov_len, MSG_DONTWAIT, (struct sockaddr *)&to[i], sizeof to[i]) >= 0) sent++;
 #endif
