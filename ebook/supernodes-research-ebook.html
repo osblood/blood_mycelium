@@ -676,8 +676,9 @@ body.ev-open { overflow: hidden; }
 <a class="ebook-nav-link" data-page="page-1" href="#page-1" title="Two Designs">Two Designs</a>
 <a class="ebook-nav-link" data-page="page-2" href="#page-2" title="Who Is Where">Who Is Where</a>
 <a class="ebook-nav-link" data-page="page-3" href="#page-3" title="Between Supernodes">Between Supernodes</a>
-<a class="ebook-nav-link" data-page="page-4" href="#page-4" title="Sources">Sources</a>
-<a class="ebook-nav-link" data-page="page-5" href="#page-5" title="Plan">Plan</a>
+<a class="ebook-nav-link" data-page="page-4" href="#page-4" title="Keys">Keys</a>
+<a class="ebook-nav-link" data-page="page-5" href="#page-5" title="Sources">Sources</a>
+<a class="ebook-nav-link" data-page="page-6" href="#page-6" title="Plan">Plan</a>
 
             </nav>
         </aside>
@@ -808,7 +809,7 @@ body.ev-open { overflow: hidden; }
 <li>To find one that has the same net as <strong>any</strong> of a million edges takes about 2^37: a few minutes on that same card.</li>
 </ul>
 <p>From reading the code of today: a node accepts a way to a net from every key whose address is in that net, and takes the sender&#39;s key from that way. Somebody with such a key could then send packets in the name of an address in that net. This was read, not tried.</p>
-<p><strong>So the table must hold the whole address and the key, and refuse a second key for a net that it knows.</strong> A whitelist must compare the key. This has to be repaired in the node of today too.</p>
+<p><strong>So the table must hold the whole address and the key, and refuse a second key for a net that it knows.</strong> A whitelist must compare the key. In the new network it is solved by looking up the whole address: see <a href="#page-4">Keys</a>.</p>
 <h2 id="sec-7">Who did it before us</h2>
 <p>Fixed identity with a changing location is a known split:</p>
 <ul>
@@ -1043,8 +1044,121 @@ body.ev-open { overflow: hidden; }
 <p>It works on Linux only, and needs root once, at the start. Most cards for servers support it; rented virtual machines differ, and there the ordinary program does the work. That one can become faster too, by taking many packets at once (GSO): not tried here.</p>
 
 </section>
-<section class="doc-page" id="page-4" data-title="Sources">
-<h1 id="sec-20">Sources</h1>
+<section class="doc-page" id="page-4" data-title="Keys">
+<h1 id="sec-20">Keys</h1>
+<p><strong>Only the two edges can open what they send each other. Supernodes never have a key for it, also not for a moment, so nothing that goes wrong in a supernode or in XDP can show it.</strong></p>
+<p>This is the design for the new network. What the node does today stands at the end.</p>
+<h2 id="sec-21">Who you are does not change</h2>
+<p>Each edge makes one key pair, once, on its own machine. The secret half never leaves it. The address is a hash of the public half.</p>
+<p>So there is no service that says which key belongs to an address, and nobody who could lie about it:</p>
+<ol>
+<li>A knows the address of B, from its contacts or whitelist.</li>
+<li>A asks anybody for the public key of B, a supernode for example.</li>
+<li>A makes the hash of what it got. Is it not the address of B, then the key is false, and A stops.</li>
+</ol>
+<p><strong>This is what stops a man in the middle.</strong> He would need another key with the same address. With the whole address that takes about 2^121 tries.</p>
+<p>One thing stays outside of this: A must have the right address of B to begin with. Who gives A a false address, is who A talks to. So a name, a contact or an invitation has to be signed or checked by the people themselves.</p>
+<h2 id="sec-22">What you lock with is fresh each time</h2>
+<p>The fixed keys prove who it is. With them the two edges make a new key for each session, straight with each other: the handshake <strong>Noise IK</strong>, the one WireGuard uses. One packet there and one back, and again every two minutes.</p>
+<div class="mdbooklet-table-scroll"><table>
+<thead>
+<tr>
+<th></th>
+<th>Only the fixed key, for ever</th>
+<th>Fixed key to prove, fresh key to lock</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A supernode can read it</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>Somebody steals a secret key next year, and recorded everything</td>
+<td><strong>reads all of it</strong></td>
+<td>reads nothing of the past</td>
+</tr>
+<tr>
+<td>A recorded packet is sent again</td>
+<td>is accepted</td>
+<td>is refused: each has a number</td>
+</tr>
+<tr>
+<td>Much traffic with one key</td>
+<td>AES-GCM with random numbers is advised for at most 2^32 packets: some 5 TB</td>
+<td>never near it</td>
+</tr>
+</tbody>
+</table></div>
+<p>&quot;Fresh&quot; does not make it weaker or dependent on somebody: no third one takes part, and who does not have the fixed key cannot finish the handshake.</p>
+<h2 id="sec-23">What a supernode and XDP can do</h2>
+<p>XDP reads the head in front: to whom, from whom. Then it puts on a new outer head and sends. The sealed part goes by as bytes.</p>
+<div class="mdbooklet-table-scroll"><table>
+<thead>
+<tr>
+<th>A bad supernode, or a fault in XDP</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>reads the content</td>
+<td>impossible, it has no key</td>
+</tr>
+<tr>
+<td>changes one bit of it</td>
+<td>the receiver sees it and throws the packet away</td>
+</tr>
+<tr>
+<td>changes sender or receiver in the head</td>
+<td>the same: both addresses are part of the seal</td>
+</tr>
+<tr>
+<td>gives a false public key</td>
+<td>the hash is not the address; the edge stops</td>
+</tr>
+<tr>
+<td>sends an old packet again</td>
+<td>refused by its number</td>
+</tr>
+<tr>
+<td>sends it to the wrong edge</td>
+<td>that one cannot open it</td>
+</tr>
+<tr>
+<td><strong>loses or delays packets</strong></td>
+<td><strong>possible.</strong> The edge notices, and takes another supernode</td>
+</tr>
+<tr>
+<td><strong>sees who talks to whom, when, how much</strong></td>
+<td><strong>possible.</strong> Any network that forwards sees this</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="sec-24">Each edge has its whole address to itself</h2>
+<p>The node of today gives each key a net: all addresses with the same first 64 bits, of which 57 come from the key. In the new network <strong>one key is one address, and supernodes look up all of it</strong>: 121 bits from the key. The weakness of <a href="#page-1">Two designs</a> is then gone.</p>
+<h2 id="sec-25">A new supernode</h2>
+<p>There is no boss. The supernodes agree, in the shared Foundry:</p>
+<ol>
+<li>The new one writes its request: key, public address, region, who runs it. It signs this.</li>
+<li>The others test that it can be reached, and sign a yes.</li>
+<li>With a yes of <strong>two thirds</strong> of the supernodes of that moment it is one.</li>
+<li><strong>Everybody counts the signatures themselves.</strong> That something stands in Foundry means nothing without them. So it does not matter who could write there.</li>
+</ol>
+<p>Removing one goes the same way. The first three are written into the program.</p>
+<ul>
+<li>One person must not get two thirds by running many. So a request says who runs it, and each operator counts once.</li>
+<li>With thousands, two thirds is slow. Then a group that is chosen votes for the others. That rule can change later, with the same two thirds.</li>
+</ul>
+<h2 id="sec-26">How it is today</h2>
+<p>The node of today seals from edge to edge too, and takes the address from the key. But it has the left column of the table above: one key for ever between two nodes, and no numbers against repeating. That was the protocol of the old network, which we no longer have to follow.</p>
+<h2 id="sec-27">Before we trust it</h2>
+<p>Use Noise as it is written, with its test vectors, and invent nothing. Then tests that attack: a supernode that changes, repeats, swaps and lies, and each must fail. Then somebody from outside reviews it. Until then it is new code.</p>
+
+</section>
+<section class="doc-page" id="page-5" data-title="Sources">
+<h1 id="sec-28">Sources</h1>
 <p><strong>What others measured and learned. Everything else in this book is our own measurement or calculation, and says which.</strong></p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -1100,7 +1214,7 @@ body.ev-open { overflow: hidden; }
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-21">The lesson of fly.io</h2>
+<h2 id="sec-29">The lesson of fly.io</h2>
 <p>Their worst outage came from the system that tells every server everything: one update reached the proxies on all servers within seconds, and a fault in them made all of them hang. So:</p>
 <ul>
 <li>a supernode refuses a row it does not understand, and goes on;</li>
@@ -1109,8 +1223,8 @@ body.ev-open { overflow: hidden; }
 </ul>
 
 </section>
-<section class="doc-page" id="page-5" data-title="Plan">
-<h1 id="sec-22">Plan</h1>
+<section class="doc-page" id="page-6" data-title="Plan">
+<h1 id="sec-30">Plan</h1>
 <p><strong>First the real network card, as that is the largest thing we do not know. Then the library, then the two programs.</strong></p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -1121,12 +1235,12 @@ body.ev-open { overflow: hidden; }
 </thead>
 <tbody>
 <tr>
-<td>1. Repair the 57 bits in the node of today</td>
-<td>a second key for a known net is refused, and a test shows it</td>
+<td>1. New seal: Noise IK between edges, one key is one address</td>
+<td>the vectors of Noise pass, and a lying supernode gets nowhere</td>
 </tr>
 <tr>
-<td>2. Test finding each other on a local network</td>
-<td>three nodes find each other, also without internet, and when one comes back</td>
+<td>2. Finding each other on a local network</td>
+<td>three nodes do, also without internet, and when one comes back</td>
 </tr>
 <tr>
 <td>3. XDP between two real machines</td>
@@ -1145,18 +1259,20 @@ body.ev-open { overflow: hidden; }
 <td>a supernode is killed, and edges go on within three seconds</td>
 </tr>
 <tr>
-<td>7. The list of supernodes in Foundry, with an OSchema</td>
-<td>a new supernode is known to all without anybody editing a file</td>
+<td>7. The list of supernodes in Foundry, with votes</td>
+<td>a new one is in after two thirds said yes, and not before</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-23">To decide</h2>
-<ol>
-<li><strong>Our own network, or together with the public Mycelium nodes?</strong> Supernodes that speak the protocol of today would need both ways of routing. Advice: our own, and edges use both while we move.</li>
-<li><strong>Who may run a supernode?</strong> Advice: only members that were approved. One that is bad cannot read anything, but it can drop packets and see who talks to whom.</li>
-<li><strong>May the line between supernodes show which addresses talk?</strong> It makes XDP simple. Advice: hide them, and measure first what that costs.</li>
-</ol>
-<h2 id="sec-24">Run it again</h2>
+<h2 id="sec-31">Decided on 1 January 2027</h2>
+<ul>
+<li>It is our own network. It does not work together with the old one, and we install it on our own machines.</li>
+<li>Supernodes agree together on a new supernode.</li>
+<li>Sealed at the source, opened at the destination, and XDP between the supernodes.</li>
+</ul>
+<h2 id="sec-32">To decide</h2>
+<p><strong>May the line between supernodes show which addresses talk?</strong> It makes XDP simple. Advice: hide them, and measure first what that costs.</p>
+<h2 id="sec-33">Run it again</h2>
 <pre><code class="language-bash"><span class="hl" style="--l:#323232;--d:#c0c5ce">research</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">supernode</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">lab</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">sh </span><span class="hl" style="--l:#0086b3;--d:#d08770">3 </span><span class="hl" style="--l:#323232;--d:#c0c5ce">net     </span><span class="hl" style="--l:#969896;--d:#65737e"># the whole path, 60 seconds, needs sudo</span>
 <span class="hl" style="--l:#323232;--d:#c0c5ce">research</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">supernode</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">lab</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">sh </span><span class="hl" style="--l:#0086b3;--d:#d08770">2 </span><span class="hl" style="--l:#a71d5d;--d:#b48ead">time    </span><span class="hl" style="--l:#969896;--d:#65737e"># the time for one packet</span>
 <span class="hl" style="--l:#323232;--d:#c0c5ce">python3 research</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">supernode</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">spread</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">py  </span><span class="hl" style="--l:#969896;--d:#65737e"># the model of 4,000 supernodes</span>
@@ -1189,10 +1305,19 @@ body.ev-open { overflow: hidden; }
 <a class="toc-link toc-l2" href="#sec-18">What was measured</a>
 <a class="toc-link toc-l2" href="#sec-19">What has to change for it</a>
 </nav>
-<nav class="page-toc" id="toc-4"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-21">The lesson of fly.io</a>
+<nav class="page-toc" id="toc-4"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-21">Who you are does not change</a>
+<a class="toc-link toc-l2" href="#sec-22">What you lock with is fresh each time</a>
+<a class="toc-link toc-l2" href="#sec-23">What a supernode and XDP can do</a>
+<a class="toc-link toc-l2" href="#sec-24">Each edge has its whole address to itself</a>
+<a class="toc-link toc-l2" href="#sec-25">A new supernode</a>
+<a class="toc-link toc-l2" href="#sec-26">How it is today</a>
+<a class="toc-link toc-l2" href="#sec-27">Before we trust it</a>
 </nav>
-<nav class="page-toc" id="toc-5"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-23">To decide</a>
-<a class="toc-link toc-l2" href="#sec-24">Run it again</a>
+<nav class="page-toc" id="toc-5"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-29">The lesson of fly.io</a>
+</nav>
+<nav class="page-toc" id="toc-6"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-31">Decided on 1 January 2027</a>
+<a class="toc-link toc-l2" href="#sec-32">To decide</a>
+<a class="toc-link toc-l2" href="#sec-33">Run it again</a>
 </nav>
 
         </aside>

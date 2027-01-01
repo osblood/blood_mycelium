@@ -42,7 +42,7 @@ An address has 128 bits, of which 121 come from the key. That is enough. But pac
 
 From reading the code of today: a node accepts a way to a net from every key whose address is in that net, and takes the sender's key from that way. Somebody with such a key could then send packets in the name of an address in that net. This was read, not tried.
 
-**So the table must hold the whole address and the key, and refuse a second key for a net that it knows.** A whitelist must compare the key. This has to be repaired in the node of today too.
+**So the table must hold the whole address and the key, and refuse a second key for a net that it knows.** A whitelist must compare the key. In the new network it is solved by looking up the whole address: see [Keys](05_keys.md).
 
 ## Who did it before us
 

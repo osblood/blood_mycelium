@@ -4,19 +4,23 @@
 
 | Step | Done when |
 |---|---|
-| 1. Repair the 57 bits in the node of today | a second key for a known net is refused, and a test shows it |
-| 2. Test finding each other on a local network | three nodes find each other, also without internet, and when one comes back |
+| 1. New seal: Noise IK between edges, one key is one address | the vectors of Noise pass, and a lying supernode gets nowhere |
+| 2. Finding each other on a local network | three nodes do, also without internet, and when one comes back |
 | 3. XDP between two real machines | we know packets each second and delay over a real card |
 | 4. Library `supernode_table`: rows, signatures, who wins | a million edges and 4,000 supernodes in one test, with moves, losses and stops |
 | 5. Library `supernode_relay`: XDP, and the ordinary program beside it | both pass the same tests; a move loses no packet |
 | 6. `hmycelium_supernode`, and `hmycelium` that chooses one and has a second ready | a supernode is killed, and edges go on within three seconds |
-| 7. The list of supernodes in Foundry, with an OSchema | a new supernode is known to all without anybody editing a file |
+| 7. The list of supernodes in Foundry, with votes | a new one is in after two thirds said yes, and not before |
+
+## Decided on 1 January 2027
+
+- It is our own network. It does not work together with the old one, and we install it on our own machines.
+- Supernodes agree together on a new supernode.
+- Sealed at the source, opened at the destination, and XDP between the supernodes.
 
 ## To decide
 
-1. **Our own network, or together with the public Mycelium nodes?** Supernodes that speak the protocol of today would need both ways of routing. Advice: our own, and edges use both while we move.
-2. **Who may run a supernode?** Advice: only members that were approved. One that is bad cannot read anything, but it can drop packets and see who talks to whom.
-3. **May the line between supernodes show which addresses talk?** It makes XDP simple. Advice: hide them, and measure first what that costs.
+**May the line between supernodes show which addresses talk?** It makes XDP simple. Advice: hide them, and measure first what that costs.
 
 ## Run it again
 
