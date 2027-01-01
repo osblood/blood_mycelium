@@ -2,6 +2,8 @@
 
 **blood_mycelium joins machines in one encrypted IPv6 overlay network.** Each machine gets a stable IPv6 address of its own in `400::/7`, wherever it stands: at home, in a data centre, or behind a NAT router. Nodes discover paths to each other automatically — even across intermediate relays — and no node in between can read what is sent.
 
+> **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hmycelium` is one of them. It is the network by which Heroes find each other.
+
 It is a compact node for the Mycelium network written in Blood. It speaks the same wire protocol as the Rust Mycelium node, byte for byte, so both implementations participate seamlessly in one network.
 
 <!-- mdbooklet:image width="100%" align="center" caption="A sealed packet travels from machine A to machine B over an intermediate node C that cannot decrypt it" -->
