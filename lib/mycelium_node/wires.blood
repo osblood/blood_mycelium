@@ -11,7 +11,7 @@ pub shareable extern service Wires {
     priv fn unseal(h: i64, sealed: [u8], mut out: [u8]) -> i32 = "mycelium_unseal"
     priv fn random(mut out: [u8]) -> i32 = "mycelium_random"
     // Links.
-    priv fn listen(port: i32) -> i32 = "mycelium_listen"
+    priv fn listen(port: i32, near: i32) -> i32 = "mycelium_listen"
     priv fn port(fd: i32) -> i32 = "mycelium_port"
     priv fn accept(fd: i32, mut from: [u8], mut port: [u8]) -> i32 = "mycelium_accept"
     priv fn dial(to: [u8], port: i32, scope: u32) -> i32 = "mycelium_dial"

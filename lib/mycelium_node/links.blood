@@ -10,6 +10,8 @@ pub struct Settings { pub port: u16 = 0, pub peers: Vec<str> = [], pub discovery
     /// Topics that are open from the first moment: a message on one of them may come before anybody asks for it.
     pub topics: Vec<str> = [],
     pub tun: Option<Tun> = .None,
+    /// Only for others on this machine: nobody from outside can connect.
+    pub near: bool = false,
 }
 /// The interface that is wanted: its name, and which net goes over it. Without one only our own /64 does.
 pub struct Tun { pub name: str, pub net: Option<Subnet> = .None }
@@ -133,12 +135,12 @@ priv fn open_topics(mut a: State, now: i64) { a.c.always = a.settings.topics.clo
 /// On with these settings. When it is on already, what stays the same is not touched: neither the links to other peers, nor
 /// the interface, which programs have connections over.
 pub fn turn_on(mut a: State, s: Settings, now: i64) needs { Wires } {
-    let stays = a.on && a.settings.port == s.port && a.settings.fixed == s.fixed && a.settings.calls == s.calls && a.settings.discovery == s.discovery && a.settings.quic == s.quic
+    let stays = a.on && a.settings.near == s.near && a.settings.port == s.port && a.settings.fixed == s.fixed && a.settings.calls == s.calls && a.settings.discovery == s.discovery && a.settings.quic == s.quic
     let tun: i32 = -1
     if same_tun(a.settings.tun, s.tun) { if !stays { tun = a.c.p.tun; a.c.p.tun = -1 } } else { close_tun(mut a); a.tun_trouble = ""; a.tun_next = 0 }
     let said = a.tun_trouble.clone()
     if !stays { turn_off(mut a, now) }
-    a.settings = Settings { port: s.port, peers: s.peers.clone(), discovery: s.discovery, fixed: s.fixed, calls: s.calls, quic: s.quic, topics: s.topics.clone(), tun: if s.tun is .Some(t) { .Some(Tun { name: t.name.clone(), net: t.net }) } else { .None } }
+    a.settings = Settings { near: s.near, port: s.port, peers: s.peers.clone(), discovery: s.discovery, fixed: s.fixed, calls: s.calls, quic: s.quic, topics: s.topics.clone(), tun: if s.tun is .Some(t) { .Some(Tun { name: t.name.clone(), net: t.net }) } else { .None } }
     if stays {
         let old = [name.clone() for (name, t) in a.targets.entries() if t.kind == .Static && !s.peers.contains(name)]
         for name in old {
@@ -214,7 +216,7 @@ priv fn read_tun(mut a: State, now: i64) needs { Wires } {
 /// Listens, or tries again later: after a restart the port may still be that of the one before.
 priv fn open_door(mut a: State, now: i64) needs { Wires } {
     if a.listener >= 0 { return () }
-    let fd = Wires.listen(if a.settings.fixed || now - a.began < PORT_WAIT { a.settings.port.to_i32() } else { 0 })
+    let fd = Wires.listen(if a.settings.fixed || now - a.began < PORT_WAIT { a.settings.port.to_i32() } else { 0 }, if a.settings.near { 1 } else { 0 })
     if fd < 0 { a.trouble = "port ${a.settings.port} cannot be opened: error ${-fd}"; return () }
     a.trouble = ""
     a.listener = fd

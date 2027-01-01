@@ -113,10 +113,12 @@ static int tune(int fd) {
 }
 
 /* Listens at a port of all addresses; -errno when it cannot. */
-int32_t mycelium_listen(int32_t port) {
+/* `near`: only for this machine, at 127.0.0.1. */
+int32_t mycelium_listen(int32_t port, int32_t near) {
     int fd = new_socket(AF_INET6, SOCK_STREAM), one = 1, zero = 0;
     struct sockaddr_in6 at = {.sin6_family = AF_INET6, .sin6_port = htons((uint16_t)port)};
     if (fd < 0) return -told(errno);
+    if (near) { at.sin6_addr.s6_addr[10] = at.sin6_addr.s6_addr[11] = 0xff; at.sin6_addr.s6_addr[12] = 127; at.sin6_addr.s6_addr[15] = 1; }
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);
     if (bind(fd, (struct sockaddr *)&at, sizeof at) != 0 || listen(fd, 128) != 0) { int e = errno; close(fd); return -told(e); }
