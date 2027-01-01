@@ -17,7 +17,7 @@
 #include "relay_code.h"
 #define TABLES (sizeof table_defs / sizeof table_defs[0])
 #define LINKS 64
-struct relay { int table[TABLES], conf, rows, more, near, supers, counts, prog, pass, link[LINKS], links, cpus; struct row *homes; struct conf c; u64 in_more; };
+struct relay { int table[TABLES], conf, rows, more, near, places, supers, counts, prog, pass, link[LINKS], links, cpus; struct row *homes; struct conf c; u64 in_more; };
 
 static long bpf(int c, union bpf_attr *a) { return syscall(SYS_bpf, c, a, sizeof *a); }
 static int put(int map, const void *k, const void *v) { union bpf_attr a = {0}; a.map_fd = (u32)map; a.key = (uintptr_t)k; a.value = (uintptr_t)v; return bpf(BPF_MAP_UPDATE_ELEM, &a) ? -errno : 0; }
@@ -61,7 +61,7 @@ int64_t relay_open(const uint8_t *key, size_t key_len, uint32_t me, int32_t port
         strncpy(a.map_name, table_defs[i].name, BPF_OBJ_NAME_LEN - 1);
         if ((r->table[i] = (int)bpf(BPF_MAP_CREATE, &a)) < 0) bad = -errno;
     }
-    r->conf = table(r, "conf"); r->rows = table(r, "rows"); r->more = table(r, "more"); r->near = table(r, "near"); r->supers = table(r, "supers"); r->counts = table(r, "counts");
+    r->conf = table(r, "conf"); r->rows = table(r, "rows"); r->more = table(r, "more"); r->near = table(r, "near"); r->places = table(r, "places"); r->supers = table(r, "supers"); r->counts = table(r, "counts");
     r->cpus = (int)sysconf(_SC_NPROCESSORS_CONF);
     if (!bad && (r->prog = load(r, code_relay, sizeof code_relay / 8, places_relay)) < 0) bad = r->prog;
     if (!bad && (r->pass = load(r, code_pass, sizeof code_pass / 8, places_pass)) < 0) bad = r->pass;
@@ -98,14 +98,17 @@ int32_t relay_attach(int64_t h, const uint8_t *name, size_t len, int32_t only_pa
 }
 static struct hop hop_of(const uint8_t *b) { struct hop h = {0}; memcpy(&h.ip, b, 4); memcpy(&h.port, b + 4, 2); memcpy(&h.in, b + 6, 16); memcpy(&h.out, b + 22, 16); return h; }
 /* `hop`: 4 bytes of IPv4, 2 of the port, and the two keys. Without one it is taken away. */
-int32_t relay_near(int64_t h, const uint8_t *who, size_t who_len, const uint8_t *hop, size_t len) {
+int32_t relay_near(int64_t h, const uint8_t *who, size_t who_len, uint32_t place, const uint8_t *hop, size_t len) {
     struct relay *r = (struct relay *)(intptr_t)h;
+    struct edge e = {0};
     struct who w;
-    if (!r || who_len != 16 || (len != 38 && len != 0)) return -EINVAL;
+    int bad;
+    if (!r || who_len != 16 || place >= NEAR || (len != 38 && len != 0)) return -EINVAL;
     memcpy(&w, who, 16);
-    if (!len) return cut(r->near, &w);
-    struct hop v = hop_of(hop);
-    return put(r->near, &w, &v);
+    if (!len) { bad = cut(r->near, &w); return put(r->places, &place, &e) ? -EINVAL : bad; }
+    e.hop = hop_of(hop); e.who = w;
+    bad = put(r->places, &place, &e);
+    return bad ? bad : put(r->near, &w, &place);
 }
 int32_t relay_super(int64_t h, uint32_t n, const uint8_t *hop, size_t len) {
     struct relay *r = (struct relay *)(intptr_t)h;
@@ -167,7 +170,7 @@ int64_t relay_try(int64_t h, const uint8_t *in, size_t in_len, int32_t index, in
 int64_t relay_open(const uint8_t *key, size_t key_len, uint32_t me, int32_t port) { (void)key; (void)key_len; (void)me; (void)port; return NOT_HERE; }
 void relay_close(int64_t h) { (void)h; }
 int32_t relay_attach(int64_t h, const uint8_t *name, size_t len, int32_t only_pass) { (void)h; (void)name; (void)len; (void)only_pass; return NOT_HERE; }
-int32_t relay_near(int64_t h, const uint8_t *who, size_t who_len, const uint8_t *hop, size_t len) { (void)h; (void)who; (void)who_len; (void)hop; (void)len; return NOT_HERE; }
+int32_t relay_near(int64_t h, const uint8_t *who, size_t who_len, uint32_t place, const uint8_t *hop, size_t len) { (void)h; (void)who; (void)who_len; (void)place; (void)hop; (void)len; return NOT_HERE; }
 int32_t relay_super(int64_t h, uint32_t n, const uint8_t *hop, size_t len) { (void)h; (void)n; (void)hop; (void)len; return NOT_HERE; }
 int32_t relay_home(int64_t h, const uint8_t *who, size_t len, int32_t home) { (void)h; (void)who; (void)len; (void)home; return NOT_HERE; }
 int32_t relay_counts(int64_t h, uint8_t *out, size_t len) { (void)h; (void)out; (void)len; return NOT_HERE; }

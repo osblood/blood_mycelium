@@ -5,7 +5,7 @@ pub shareable extern service Kernel {
     priv fn open(key: [u8], me: u32, port: i32) -> i64 = "relay_open"
     priv fn close(h: i64) = "relay_close"
     priv fn attach(h: i64, name: [u8], only_pass: i32) -> i32 = "relay_attach"
-    priv fn near(h: i64, who: [u8], hop: [u8]) -> i32 = "relay_near"
+    priv fn near(h: i64, who: [u8], place: u32, hop: [u8]) -> i32 = "relay_near"
     priv fn super_(h: i64, number: u32, hop: [u8]) -> i32 = "relay_super"
     priv fn home(h: i64, who: [u8], number: i32) -> i32 = "relay_home"
     priv fn counts(h: i64, mut out: [u8]) -> i32 = "relay_counts"
@@ -36,8 +36,8 @@ pub fn Relay.to_kernel(mut r: Relay, h: i64) -> u64 needs { Kernel } {
     let bad: u64 = 0
     for c in std.mem.take(mut r.changes) {
         let e = match c {
-            .Near { who, hop } => Kernel.near(h, address(who), usable(hop)),
-            .Far { who } => Kernel.near(h, address(who), []),
+            .Near { who, place, hop } => Kernel.near(h, address(who), place, usable(hop)),
+            .Far { who, place } => Kernel.near(h, address(who), place, []),
             .Super { number, hop } => Kernel.super_(h, number, usable(hop)),
             .NoSuper { number } => Kernel.super_(h, number, []),
             .Home { who, number } => Kernel.home(h, address(who), number.to_i32()),

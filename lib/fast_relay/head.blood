@@ -1,10 +1,18 @@
 /// What stands in the open before the sealed bytes, 48 bytes: the kernel has to read it.
-///   0 magic, 1 kind, 2 hops, 3 zero, 4 number of the supernode it comes from, 8 to, 24 from, 40 tag
+///   0 magic, 1 kind, 2 hops, 3 zero, 4 who sends it, 8 to, 24 from, 40 tag
+/// A packet that goes over a supernode is covered: who listens sees neither the addresses nor the number of the keys, which would show what
+/// belongs together. The tag is a sum over the head and the first 32 sealed bytes, and the cover is made of the tag and the key:
+///   tag = SipHash-2-4(key, 0..40 and 48..80)    cover = SipHash-2-4-128(key, tag and 0, 1, 2), over 8..40 and 48..64
+/// The sealed bytes are never twice the same, so neither is the cover. Who sends it is a number: that of a supernode, or after those
+/// the place that the supernode gave an edge. Edges on their own network, and the first words on a link, have no cover.
 namespace fast_relay
 
 pub const HEAD: u64 = 48
 pub const MAGIC: u8 = 0xb7
-/// In place of the number of a supernode: it comes from an edge.
+/// What a covered packet has at least.
+pub const COVERED: u64 = 80
+/// Numbers below this are supernodes, and those from here on the places of edges. An edge that has none yet says EDGE.
+pub const SUPERS: u32 = 65536
 pub const EDGE: u32 = 0xffffffff
 pub const HOPS: u8 = 4
 
@@ -40,9 +48,67 @@ pub fn head_at(b: [u8]) -> Option<Head> {
     if b.len < HEAD || b[0] != MAGIC { return .None }
     .Some(Head { kind: b[1], hops: b[2], from: std.bytes.load_u32_be(b, 4), dst: edge_seal.address_at(b, 8), src: edge_seal.address_at(b, 24) })
 }
-/// SipHash-2-4 over the head. It says: this was sent by the one with whom we have the key. It says nothing of what is sealed.
-pub fn tag_of(k: TagKey, head: [u8]) -> u64 { std.crypto.siphash24(k.a, k.b, head[0..40]) }
-/// A whole packet.
+/// It says: this was sent by the one with whom we have the key. It says nothing of what is sealed.
+priv fn tag_of(k: TagKey, m: [u8]) -> u64 {
+    let b: [u8; 72] = [0u8; 72]
+    for i in 0u64..5 { std.bytes.store_u64_le_slice(mut b, 8 * i, std.bytes.load_u64_le(m, 8 * i)) }
+    for i in 5u64..9 { std.bytes.store_u64_le_slice(mut b, 8 * i, std.bytes.load_u64_le(m, 8 * i + 8)) }
+    std.crypto.siphash24(k.a, k.b, b)
+}
+@inline(always) @overflow(wrap)
+priv fn sip_round(mut a: u64, mut b: u64, mut c: u64, mut d: u64) {
+    a += b
+    b = (b << 13 | b >> 51) ^ a
+    a = a << 32 | a >> 32
+    c += d
+    d = (d << 16 | d >> 48) ^ c
+    a += d
+    d = (d << 21 | d >> 43) ^ a
+    c += b
+    b = (b << 17 | b >> 47) ^ c
+    c = c << 32 | c >> 32
+}
+/// SipHash-2-4 with 128 bits, as its authors made it, over two words.
+priv fn sip_two(k: TagKey, t: u64, i: u64) -> (u64, u64) {
+    let (a, b, c, d) = (k.a ^ 0x736f6d6570736575, k.b ^ 0x646f72616e646f6d ^ 0xee, k.a ^ 0x6c7967656e657261, k.b ^ 0x7465646279746573)
+    for w in [t, i, 16 << 56] {
+        d ^= w
+        sip_round(mut a, mut b, mut c, mut d)
+        sip_round(mut a, mut b, mut c, mut d)
+        a ^= w
+    }
+    c ^= 0xee
+    for _ in 0..4 { sip_round(mut a, mut b, mut c, mut d) }
+    let first = a ^ b ^ c ^ d
+    b ^= 0xdd
+    for _ in 0..4 { sip_round(mut a, mut b, mut c, mut d) }
+    (first, a ^ b ^ c ^ d)
+}
+/// On, and off again.
+priv fn flip(k: TagKey, tag: u64, mut m: Vec<u8>) {
+    for i in 0u64..3 {
+        let (at, (x, y)) = (if i < 2 { 8 + 16 * i } else { HEAD }, sip_two(k, tag, i))
+        let (p, q) = (std.bytes.load_u64_le(m, at) ^ x, std.bytes.load_u64_le(m, at + 8) ^ y)
+        std.bytes.store_u64_le_slice(mut m, at, p)
+        std.bytes.store_u64_le_slice(mut m, at + 8, q)
+    }
+}
+/// Puts tag and cover on a packet of at least COVERED bytes.
+pub fn cover(k: TagKey, mut m: Vec<u8>) {
+    let tag = tag_of(k, m)
+    std.bytes.store_u64_le_slice(mut m, 40, tag)
+    flip(k, tag, mut m)
+}
+/// Takes the cover off. False, with the packet as it was, when it does not come from the one with whom we have this key.
+pub fn uncover(k: TagKey, mut m: Vec<u8>) -> bool {
+    if m.len() < COVERED || !k.is_set() { return false }
+    let tag = std.bytes.load_u64_le(m, 40)
+    flip(k, tag, mut m)
+    if tag_of(k, m) == tag { return true }
+    flip(k, tag, mut m)
+    false
+}
+/// A whole packet, covered when there is a key. One that is shorter than COVERED cannot be, and nobody takes it then.
 pub fn packet(h: Head, key: TagKey, body: [u8]) -> Vec<u8> {
     let b = std.bytes.Bytes.with_capacity(HEAD + body.len)
     b.push_byte(MAGIC)
@@ -52,12 +118,12 @@ pub fn packet(h: Head, key: TagKey, body: [u8]) -> Vec<u8> {
     b.push_u32_be(h.from)
     h.dst.put(mut b)
     h.src.put(mut b)
-    let tag = if key.is_set() { tag_of(key, b.view_of()) } else { 0 }
-    b.push_u64_le(tag)
+    b.push_u64_le(0)
     b.push_bytes(body)
-    std.bytes.Bytes.into_vec(move b)
+    let m = std.bytes.Bytes.into_vec(move b)
+    if key.is_set() && m.len() >= COVERED { cover(key, mut m) }
+    m
 }
-pub fn has_tag(k: TagKey, b: [u8]) -> bool { k.is_set() && tag_of(k, b) == std.bytes.load_u64_le(b, 40) }
 /// What is under the seal of two: to whom, and from whom.
 pub fn under(dst: edge_seal.Address, src: edge_seal.Address) -> Vec<u8> {
     let b = std.bytes.Bytes.with_capacity(32)

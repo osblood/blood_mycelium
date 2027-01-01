@@ -6,16 +6,21 @@ namespace fast_relay
 
 /// For the tables of the kernel: what became different.
 @derive(std.Copy) pub enum Change {
-    Near { who: edge_seal.Address, hop: Hop }, Far { who: edge_seal.Address },
+    Near { who: edge_seal.Address, place: u32, hop: Hop }, Far { who: edge_seal.Address, place: u32 },
     Super { number: u32, hop: Hop }, NoSuper { number: u32 },
     Home { who: edge_seal.Address, number: u32 }, NoHome { who: edge_seal.Address },
 }
 @derive(std.Copy) pub struct Counts { pub relayed: u64 = 0, pub bad_tag: u64 = 0, pub no_edge: u64 = 0, pub hops: u64 = 0 }
 
+/// An edge that has a link with us.
+priv struct Near { who: edge_seal.Address, hop: Hop = Hop { at: Endpoint {} } }
+/// So many edges can have a link with one supernode.
+pub const PLACES: u64 = 262144
+
 pub struct Relay {
     pub me: u32,
-    /// Edges that have a link with us, also those whose home is elsewhere.
-    priv near: std.SecureMap<edge_seal.Address, Hop>, priv supers: Map<u32, Hop> = Map.new(),
+    /// Edges that have a link with us, also those whose home is elsewhere. Each has a place, and sends its packets with the number of it.
+    priv near: std.SecureMap<edge_seal.Address, u64>, priv places: Vec<Near> = [], priv free: Vec<u64> = [], priv supers: Map<u32, Hop> = Map.new(),
     /// Of every edge of the whole network, the supernode where it is.
     priv homes: std.SecureMap<edge_seal.Address, u32>,
     /// Kept only when there is a kernel to tell.
@@ -24,12 +29,35 @@ pub struct Relay {
 pub fn relay_of(me: u32, key: std.crypto.SipKey) -> Relay { Relay { me, near: std.SecureMap.with_key(key), homes: std.SecureMap.with_key(key) } }
 priv fn Relay.tell(mut r: Relay, c: Change) { if r.tells { r.changes.push(c) } }
 
-pub fn Relay.set_near(mut r: Relay, who: edge_seal.Address, hop: Hop) {
-    if r.near.get_cloned(who) is .Some(h) { if h == hop { return () } }
-    let _ = r.near.insert(who, hop)
-    r.tell(.Near { who, hop })
+/// The number with which this edge sends, from SUPERS on. `.None`: all places are taken.
+pub fn Relay.place(mut r: Relay, who: edge_seal.Address) -> Option<u32> {
+    if r.near.get_cloned(who) is .Some(i) { return .Some(SUPERS + i.to_u32()) }
+    let free: Option<u64> = try r.free.pop()
+    let i = free ?? r.places.len()
+    if i >= PLACES { return .None }
+    if i == r.places.len() { r.places.push(Near { who }) } else { r.places[i] = Near { who } }
+    let _ = r.near.insert(who, i)
+    .Some(SUPERS + i.to_u32())
 }
-pub fn Relay.drop_near(mut r: Relay, who: edge_seal.Address) { if r.near.remove(who) is .Some(_) { r.tell(.Far { who }) } }
+/// Who has this place.
+pub fn Relay.who_has(r: Relay, number: u32) -> Option<edge_seal.Address> {
+    if number < SUPERS { return .None }
+    let .Some(p) = r.places.get_view((number - SUPERS).to_u64()) else { return .None }
+    if p.who.hi == 0 { .None } else { .Some(p.who) }
+}
+pub fn Relay.set_near(mut r: Relay, who: edge_seal.Address, hop: Hop) {
+    let .Some(n) = r.place(who) else { return () }
+    let i = (n - SUPERS).to_u64()
+    if r.places[i].hop == hop { return () }
+    r.places[i].hop = hop
+    r.tell(.Near { who, place: n - SUPERS, hop })
+}
+pub fn Relay.drop_near(mut r: Relay, who: edge_seal.Address) {
+    let .Some(i) = r.near.remove(who) else { return () }
+    r.places[i] = Near { who: edge_seal.Address {} }
+    r.free.push(i)
+    r.tell(.Far { who, place: i.to_u32() })
+}
 pub fn Relay.set_super(mut r: Relay, number: u32, hop: Hop) {
     if r.supers.get_cloned(number) is .Some(h) { if h == hop { return () } }
     let _ = r.supers.insert(number, hop)
@@ -46,23 +74,26 @@ pub fn Relay.home_of(r: Relay, who: edge_seal.Address) -> Option<u32> { r.homes.
 pub fn Relay.edges(r: Relay) -> u64 { r.homes.len() }
 
 /// A packet of the kind PACKET, from `from`. It gets its new head, and the result says where it goes. `.None`: it is dropped.
-/// 1. The head must have the tag of the one it comes from: an edge can only send as itself.
+/// 1. The cover must be that of the one it comes from, and an edge can only send as itself.
 /// 2. To the home of the receiver; when that is here, to the edge itself.
 /// 3. Each time one hop less, so that nothing goes round for ever.
 pub fn Relay.pass(mut r: Relay, from: Endpoint, mut m: Vec<u8>) -> Option<Endpoint> {
-    let .Some(h) = head_at(m) else { return .None }
-    let came = if h.from == EDGE { r.near.get_cloned(h.src) } else { r.supers.get_cloned(h.from) }
+    let .Some(n) = (if head_at(m) is .Some(h) { .Some(h.from) } else { .None }) else { return .None }
+    let who = r.who_has(n)
+    let came = if who is .Some(w) { r.hop_to(w) } else { r.supers.get_cloned(n) }
     let .Some(c) = came else { r.counts.bad_tag += 1; return .None }
-    if c.at != from || !has_tag(c.ours, m) { r.counts.bad_tag += 1; return .None }
+    if c.at != from || !uncover(c.ours, mut m) { r.counts.bad_tag += 1; return .None }
+    let .Some(h) = head_at(m) else { return .None }
+    if who is .Some(w) { if w != h.src { r.counts.bad_tag += 1; return .None } }
     if h.hops < 2 { r.counts.hops += 1; return .None }
     let .Some(home) = r.homes.get_cloned(h.dst) else { r.counts.no_edge += 1; return .None }
-    let to = if home == r.me { r.near.get_cloned(h.dst) } else { r.supers.get_cloned(home) }
+    let to = if home == r.me { r.hop_to(h.dst) } else { r.supers.get_cloned(home) }
     let .Some(t) = to else { r.counts.no_edge += 1; return .None }
     if !t.theirs.is_set() { r.counts.no_edge += 1; return .None }
     m[2] = h.hops - 1
     std.bytes.store_u32_be_slice(mut m, 4, r.me)
-    let tag = tag_of(t.theirs, m)
-    std.bytes.store_u64_le_slice(mut m, 40, tag)
+    cover(t.theirs, mut m)
     r.counts.relayed += 1
     .Some(t.at)
 }
+priv fn Relay.hop_to(r: Relay, who: edge_seal.Address) -> Option<Hop> { if r.near.get_cloned(who) is .Some(i) { .Some(r.places[i].hop) } else { .None } }

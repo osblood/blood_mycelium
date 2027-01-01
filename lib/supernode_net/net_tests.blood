@@ -19,6 +19,8 @@ priv struct Net {
     way: Map<i64, Vec<(fast_relay.Endpoint, fast_relay.Endpoint, Vec<u8>)>> = Map.new(), now: i64 = 1000, loss: u64 = 0, doubles: u64 = 0, rng: std.rand.Rng,
     /// Without it only own networks work.
     internet: bool = true, sent: u64 = 0, direct: u64 = 0,
+    /// What one sees who listens on all lines but those in a house.
+    spies: bool = false, seen: Vec<Vec<u8>> = [],
 }
 priv fn net(edges: u64, supers: u64, seed: u64) -> Net needs { edge_seal.Crypto } {
     let n = Net { rng: std.rand.seeded(seed) }
@@ -40,6 +42,7 @@ priv fn Net.put(mut n: Net, from: fast_relay.Endpoint, to: fast_relay.Endpoint, 
     let (ka, kb) = (from.lo >> 16 & 255, to.lo >> 16 & 255)
     n.sent += 1
     if ka == 1 && kb == 1 { let (x, y) = (n.lan[from.lo & 0xffff], n.lan[to.lo & 0xffff]); n.direct += 1; if x == 0 || x != y { return () } } else if !n.internet { return () }
+    if n.spies && (ka == 2 || kb == 2) { n.seen.push(b.clone()) }
     if n.loss > 0 && n.rng.below(100) < n.loss { return () }
     let times: u64 = if n.doubles > 0 && n.rng.below(100) < n.doubles { 2 } else { 1 }
     for k in 0..times {
@@ -256,19 +259,51 @@ test "a supernode that lies gets nowhere" {
         super_hears_row(mut n.supers[1], 2, of_0, true)
         assert n.supers[1].relay.home_of(victim) is .Some(h) && h == 0 && n.supers[1].counts.rows_bad >= bad + 3
         // An edge cannot send in the name of another one: its tag is only good for itself.
-        let p = fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, dst: n.edges[1].address(), src: victim }, fast_relay.TagKey { a: 1, b: 2 }, [1u8, 2, 3])
+        let p = fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, dst: n.edges[1].address(), src: victim }, fast_relay.TagKey { a: 1, b: 2 }, [1u8; 40])
         let bad = n.supers[0].relay.counts.bad_tag
         n.supers[0].hear(at_edge(0), p.clone())
         n.supers[0].hear(at_edge(1), p)
         assert n.supers[0].relay.counts.bad_tag == bad + 2
         // False keys for an address are seen, whoever brings them.
-        let b: Vec<u8> = [TELL_KEYS]
-        for x in who(9, 9).public.agree { b.push(x) }
-        for x in who(9, 9).public.sign { b.push(x) }
+        let b = edge_seal.tell(who(9, 9), fast_relay.under(victim, n.edges[1].address()), edge_question(mut n.edges[0], n.edges[1].address())) ?? []
+        let refused = n.edges[0].counts.refused
+        assert !b.is_empty()
         edge_hears(mut n.edges[0], fast_relay.Head { kind: fast_relay.DIRECT, dst: victim, src: n.edges[1].address() }, b, at_edge(1))
+        assert n.edges[0].counts.refused == refused + 1
         n.say(0, 1, "still right")
         n.run(300)
         assert n.got(1) == ["still right"]
+        n.end()
+    }
+}
+
+test "who listens on the lines sees no address, no key, and nothing that belongs together" {
+    provide { edge_seal.Crypto } {
+        let n = net(4, 3, 8)
+        n.spies = true
+        n.run(3000)
+        for i in 0..20 { n.say(0, 1, "a$i"); n.say(1, 0, "b$i"); n.say(2, 3, "c$i"); n.run(50) }
+        // One starts again, so that there are questions for keys and words about lost ones too.
+        n.edges[1].close()
+        n.edges[1] = edge_of(who(1, 1), sip())
+        n.edges[1].set_known(n.list)
+        n.run(4000)
+        for i in 0..20 { n.say(0, 1, "a$i"); n.say(1, 0, "b$i"); n.run(50) }
+        assert n.got(1).len() > 10 && n.got(0).len() > 30
+        let secret: Set<Vec<u8>> = Set.new()
+        for e in n.edges {
+            let b = std.bytes.Bytes.new()
+            e.address().put(mut b)
+            e.me.public.put(mut b)
+            for at in 0u64..10 { let _ = secret.insert(b.view_of()[8 * at..8 * at + 8].to_vec()) }
+        }
+        let (packets, covers): (u64, Set<Vec<u8>>) = (0, Set.new())
+        for m in n.seen {
+            for at in 0..m.len() - 7 { assert !secret.contains(m.slice(at, at + 8)) }
+            // Each piece of a cover is seen on one line once: nothing says that two packets are of the same two edges.
+            if m[1] == fast_relay.PACKET { packets += 1; for at in [8u64, 16, 24, 32, 48, 56] { assert covers.insert(m.slice(at, at + 8)) } }
+        }
+        assert packets > 200
         n.end()
     }
 }

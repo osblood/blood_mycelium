@@ -41,7 +41,7 @@ pub struct Super {
     pub now: i64 = 0, pub wall: i64 = 0, pub counts: SuperCounts = SuperCounts {},
     // In lists, so that one can be changed where it is; beside them, which one has which place.
     priv nears: Vec<Near> = [], priv near_at: std.SecureMap<edge_seal.Address, u64>,
-    priv others: Vec<Other> = [], priv other_at: Map<u32, u64> = Map.new(), priv other_of: std.SecureMap<edge_seal.Address, u64>,
+    priv others: Vec<Other> = [], priv other_at: Map<u32, u64> = Map.new(),
     priv places: std.SecureMap<edge_seal.Address, Place>, priv mine: std.SecureMap<edge_seal.Address, Mine>,
     /// This run of it, and the log of its changes: number and edge, in order. One that changed again later stands there twice, and the first is skipped.
     pub epoch: u64, pub version: u64 = 0, priv log: Vec<(u64, edge_seal.Address)> = [],
@@ -50,7 +50,7 @@ pub struct Super {
 pub fn super_of(me: edge_seal.Identity, number: u32, key: std.crypto.SipKey, wall: i64, now: i64) -> Super {
     Super {
         me: me.clone(), number, relay: fast_relay.relay_of(number, key), now, wall, epoch: std.num.max(wall, 1).to_u64(), swept: now,
-        near_at: std.SecureMap.with_key(key), other_of: std.SecureMap.with_key(key), places: std.SecureMap.with_key(key), mine: std.SecureMap.with_key(key),
+        near_at: std.SecureMap.with_key(key), places: std.SecureMap.with_key(key), mine: std.SecureMap.with_key(key),
     }
 }
 priv fn new_key() -> fast_relay.TagKey needs { edge_seal.Crypto } { fast_relay.tag_key_at(edge_seal.random(16) ?? Vec.filled(16, 1u8), 0) }
@@ -69,13 +69,13 @@ pub fn Super.set_known(mut s: Super, all: Vec<Known>) needs { edge_seal.Crypto }
     for i in 0..s.others.len() { s.others[i].talk.close(); let n = s.others[i].known.number; s.relay.drop_super(n) }
     s.others = keep
     s.other_at.clear()
-    s.other_of.clear()
-    for i in 0..s.others.len() { let _ = s.other_at.insert(s.others[i].known.number, i); let _ = s.other_of.insert(s.others[i].known.public.address, i) }
+    for i in 0..s.others.len() { let _ = s.other_at.insert(s.others[i].known.number, i) }
 }
 priv fn new_other(s: Super, k: Known) -> Other needs { edge_seal.Crypto } { Other { known: k.clone(), talk: edge_seal.talk_with(s.me, k.public, .Link), at: k.at, ours: new_key() } }
 
-priv fn Super.link(mut s: Super, to: fast_relay.Endpoint, who: edge_seal.Address, message: [u8]) {
-    let b = fast_relay.packet(fast_relay.Head { kind: fast_relay.LINK, from: s.number, dst: who, src: s.me.public.address }, fast_relay.TagKey {}, message)
+/// On a link no addresses stand in the open: a number says who sends, and the handshake who that is.
+priv fn Super.link(mut s: Super, to: fast_relay.Endpoint, message: [u8]) {
+    let b = fast_relay.packet(fast_relay.Head { kind: fast_relay.LINK, from: s.number, dst: edge_seal.Address {}, src: edge_seal.Address {} }, fast_relay.TagKey {}, message)
     s.counts.control_out += 1
     s.counts.control_bytes += b.len()
     s.out.push(Out { to, bytes: b })
@@ -84,7 +84,7 @@ priv fn Super.tell_other(mut s: Super, i: u64, text: [u8]) needs { edge_seal.Cry
     if !s.others[i].talk.is_up(s.now) { return () }
     let (to, who) = (s.others[i].at, s.others[i].known.public.address)
     let under = fast_relay.under(who, s.me.public.address)
-    if s.others[i].talk.send(s.me, under, text, s.wall, s.now) is .Some(x) { s.link(to, who, x) }
+    if s.others[i].talk.send(s.me, under, text, s.wall, s.now) is .Some(x) { s.link(to, x) }
 }
 
 /// All that comes from the network. What is for somebody else goes out again.
@@ -93,25 +93,32 @@ pub fn Super.hear(mut s: Super, from: fast_relay.Endpoint, move m: Vec<u8>) need
     match h.kind {
         fast_relay.PACKET => if s.relay.pass(from, mut m) is .Some(to) { s.out.push(Out { to, bytes: move m }) },
         fast_relay.PROBE => if m.len() == fast_relay.HEAD + 16 { m[1] = fast_relay.PROBED; s.out.push(Out { to: from, bytes: move m }) },
-        fast_relay.LINK => if h.dst == s.me.public.address { if s.other_of.get_cloned(h.src) is .Some(i) { s.hear_other(i, from, h, m) } else { s.hear_edge(from, h, m) } },
+        fast_relay.LINK => if h.from < fast_relay.SUPERS { if s.other_at.get_cloned(h.from) is .Some(i) { s.hear_other(i, from, m) } } else { s.hear_edge(from, h.from, m[fast_relay.HEAD..m.len()]) },
         _ => (),
     }
 }
 
 // Edges.
 
-priv fn Super.hear_edge(mut s: Super, from: fast_relay.Endpoint, h: fast_relay.Head, m: [u8]) needs { edge_seal.Crypto } {
-    let body = m[fast_relay.HEAD..m.len]
-    if !s.near_at.contains(h.src) {
-        if body.len == 0 || body[0] != edge_seal.FIRST { return () }
-        if s.tokens == 0 || s.nears.len() >= MOST_EDGES { s.counts.refused += 1; return () }
+priv fn Super.hear_edge(mut s: Super, from: fast_relay.Endpoint, number: u32, body: [u8]) needs { edge_seal.Crypto } {
+    let who = if s.relay.who_has(number) is .Some(w) { w } else {
+        // One without a place: it has to say who it is.
+        if number != fast_relay.EDGE || body.len == 0 || body[0] != edge_seal.FIRST { return () }
+        if s.tokens == 0 { s.counts.refused += 1; return () }
         s.tokens -= 1
-        let .Some(p) = edge_seal.who_begins(s.me, .Link, h.src, body) else { return () }
-        let _ = s.near_at.insert(h.src, s.nears.len())
-        s.nears.push(Near { who: h.src, talk: edge_seal.talk_with(s.me, p, .Link), at: from, ours: new_key(), since: s.now })
+        let .Some(p) = edge_seal.who_begins(s.me, .Link, .None, body) else { return () }
+        if !s.near_at.contains(p.address) {
+            if s.nears.len() >= MOST_EDGES { s.counts.refused += 1; return () }
+            let .Some(place) = s.relay.place(p.address) else { s.counts.refused += 1; return () }
+            let t = edge_seal.talk_with(s.me, p, .Link)
+            t.tell = place
+            let _ = s.near_at.insert(p.address, s.nears.len())
+            s.nears.push(Near { who: p.address, talk: t, at: from, ours: new_key(), since: s.now })
+        }
+        p.address
     }
-    let .Some(i) = s.near_at.get_cloned(h.src) else { return () }
-    let (there, back) = (fast_relay.under(h.dst, h.src), fast_relay.under(h.src, h.dst))
+    let .Some(i) = s.near_at.get_cloned(who) else { return () }
+    let (there, back) = (fast_relay.under(s.me.public.address, who), fast_relay.under(who, s.me.public.address))
     let (sends, text): (Vec<Vec<u8>>, Vec<u8>) = ([], [])
     match s.nears[i].talk.hear(s.me, there, back, body, s.now) {
         .No => (),
@@ -119,12 +126,12 @@ priv fn Super.hear_edge(mut s: Super, from: fast_relay.Endpoint, h: fast_relay.H
         // It proved who it is, and that it is there now. So this is where it is, also when its address below is another one than before.
         .Text { text: t, send } => { text = t; sends = send; s.nears[i].at = from },
     }
-    for x in sends { s.link(from, h.src, x) }
+    for x in sends { s.link(from, x) }
     if text.is_empty() { return () }
     match text[0] {
         PING => if text.len() >= 25 { s.answer_ping(i, from, text) },
         HERE => if row_at(text, 1) is .Some(r) { s.take_edge(i, r) },
-        LEAVE => s.drop_edge(h.src),
+        LEAVE => s.drop_edge(who),
         _ => (),
     }
 }
@@ -141,7 +148,7 @@ priv fn Super.answer_ping(mut s: Super, i: u64, from: fast_relay.Endpoint, text:
     let hop = fast_relay.Hop { at: from, ours: s.nears[i].ours, theirs: s.nears[i].theirs }
     s.relay.set_near(who, hop)
     let under = fast_relay.under(who, s.me.public.address)
-    if s.nears[i].talk.send(s.me, under, b.view_of(), s.wall, s.now) is .Some(x) { s.link(from, who, x) }
+    if s.nears[i].talk.send(s.me, under, b.view_of(), s.wall, s.now) is .Some(x) { s.link(from, x) }
 }
 /// An edge says that it is here. Nobody else can say that for it: the signature is its own, and so is the link.
 priv fn Super.take_edge(mut s: Super, i: u64, r: Row) needs { edge_seal.Crypto } {
@@ -182,8 +189,9 @@ priv fn Super.drop_edge(mut s: Super, who: edge_seal.Address) needs { edge_seal.
 
 // Other supernodes.
 
-priv fn Super.hear_other(mut s: Super, i: u64, from: fast_relay.Endpoint, h: fast_relay.Head, m: [u8]) needs { edge_seal.Crypto } {
-    let (there, back) = (fast_relay.under(h.dst, h.src), fast_relay.under(h.src, h.dst))
+priv fn Super.hear_other(mut s: Super, i: u64, from: fast_relay.Endpoint, m: [u8]) needs { edge_seal.Crypto } {
+    let (me, it) = (s.me.public.address, s.others[i].known.public.address)
+    let (there, back) = (fast_relay.under(me, it), fast_relay.under(it, me))
     let (sends, text): (Vec<Vec<u8>>, Vec<u8>) = ([], [])
     match s.others[i].talk.hear(s.me, there, back, m[fast_relay.HEAD..m.len], s.now) {
         .No => (),
@@ -191,7 +199,7 @@ priv fn Super.hear_other(mut s: Super, i: u64, from: fast_relay.Endpoint, h: fas
         .Text { text: t, send } => { text = t; sends = send; s.others[i].at = from },
     }
     if s.others[i].talk.turn != s.others[i].turn { s.others[i].turn = s.others[i].talk.turn; s.others[i].beat = 0 }
-    for x in sends { s.link(from, h.src, x) }
+    for x in sends { s.link(from, x) }
     if text.is_empty() { return () }
     match text[0] {
         BEAT => if text.len() == 49 { s.hear_beat(i, from, text) },
@@ -315,7 +323,7 @@ pub fn Super.tick(mut s: Super) needs { edge_seal.Crypto } {
     let now = s.now
     if now - s.filled >= 1000 { s.filled = now; s.tokens = NEW_EACH_SECOND; s.tick_edges() }
     for i in 0..s.others.len() {
-        let (n, who) = (s.others[i].known.number, s.others[i].known.public.address)
+        let n = s.others[i].known.number
         // It is silent: the keys are good for nothing when it started again. Where it is, is what the list says.
         if s.others[i].talk.heard != 0 && now - s.others[i].talk.heard > SUPER_GONE {
             s.others[i].talk.close()
@@ -324,7 +332,7 @@ pub fn Super.tick(mut s: Super) needs { edge_seal.Crypto } {
             s.relay.drop_super(n)
         }
         let to = s.others[i].at
-        if s.others[i].talk.tick(s.me, true, s.wall, now) is .Some(x) { s.link(to, who, x) }
+        if s.others[i].talk.tick(s.me, true, s.wall, now) is .Some(x) { s.link(to, x) }
         if s.others[i].talk.is_up(now) && (s.others[i].beat == 0 || now - s.others[i].beat >= BEAT_EVERY) { s.beat(i) }
         if s.others[i].told > s.others[i].acked && now - s.others[i].moved >= TELL_AGAIN { s.others[i].told = s.others[i].acked; s.others[i].moved = now }
         if s.others[i].stale_at != 0 && now >= s.others[i].stale_at {
@@ -353,7 +361,7 @@ priv fn Super.tick_edges(mut s: Super) needs { edge_seal.Crypto } {
     for i in 0..s.nears.len() {
         let (who, to) = (s.nears[i].who, s.nears[i].at)
         if s.now - std.num.max(s.nears[i].talk.heard, s.nears[i].since) > EDGE_GONE { gone.push(who) }
-        else if s.nears[i].talk.tick(s.me, false, s.wall, s.now) is .Some(m) { s.link(to, who, m) }
+        else if s.nears[i].talk.tick(s.me, false, s.wall, s.now) is .Some(m) { s.link(to, m) }
     }
     for who in gone { s.drop_edge(who) }
 }

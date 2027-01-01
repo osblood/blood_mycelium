@@ -6,10 +6,10 @@ namespace edge_seal
 pub const FIRST: u8 = 1
 pub const SECOND: u8 = 2
 pub const DATA: u8 = 3
-pub const FIRST_BYTES: u64 = 144
-pub const SECOND_BYTES: u64 = 60
-/// The key to sign of who begins, when it began, and the number that it gave the keys.
-priv const FIRST_TEXT: u64 = 44
+pub const FIRST_BYTES: u64 = 148
+pub const SECOND_BYTES: u64 = 64
+/// The key to sign of who begins, when it began, the number that it gave the keys, and what it tells.
+priv const FIRST_TEXT: u64 = 48
 /// What a sealed message is longer than its text.
 pub const MORE: u64 = 32
 priv const DATA_HEAD: u64 = 16
@@ -25,11 +25,12 @@ priv const WORDS: u64 = 32
 /// What the seal is for. Keys for one thing are never good for the other.
 @derive(std.Copy)
 pub enum Use { Edges, Link }
-/// Both addresses are under the handshake, with what it is for.
+/// Both addresses are under the handshake, with what it is for. On a link that of who begins is not: the one who answers does not know it
+/// before he opened the message, for it does not stand in the open. His keys are in it, and they are his address.
 priv fn prologue(u: Use, from: Address, to: Address) -> Vec<u8> {
     let b = std.bytes.Bytes.with_capacity(64)
     b.push_str(match u { .Edges => "hmycelium 2027 edges", .Link => "hmycelium 2027 link" })
-    from.put(mut b)
+    match u { .Edges => from.put(mut b), .Link => () }
     to.put(mut b)
     std.bytes.Bytes.into_vec(move b)
 }
@@ -62,6 +63,8 @@ pub struct Talk {
     priv now_: Vec<Session> = [], priv before: Vec<Session> = [], priv next: Vec<Session> = [],
     priv started: Option<Started> = .None, priv tries: u64 = 0, priv stamp: u64 = 0, priv stamp_in: u64 = 0, priv tried: i64 = 0,
     priv waiting: Vec<Vec<u8>> = [],
+    /// A number for the other one, in the handshake and under its seal; and the one that we got so. A supernode tells an edge its place.
+    pub tell: u32 = 0, pub told: u32 = 0,
     /// When something right came from it last, and when something went to it. 0: never.
     pub heard: i64 = 0, pub sent: i64 = 0,
     /// Counts up with each new pair of keys.
@@ -117,6 +120,7 @@ pub fn Talk.begin(mut t: Talk, me: Identity, wall: i64, now: i64) -> Option<Vec<
     t.stamp = std.num.max(t.stamp + 1, std.num.max(wall, 0).to_u64())
     text.push_u64_be(t.stamp)
     text.push_u32_be(ours)
+    text.push_u32_be(t.tell)
     let made = begin(me.agree, me.public.agree, t.them.agree, fresh, prologue(t.use_, t.me, t.them.address), text.view_of())
     std.mem.volatile_zero(mut fresh)
     let .Some((begun, body)) = made else { return .None }
@@ -192,13 +196,14 @@ pub fn Talk.renew(mut t: Talk, me: Identity, wall: i64, now: i64) -> Option<Vec<
 
 /// Who sends this first message: for one with whom there is no talk yet. That it knows the secret is proven by this;
 /// that it is there now, and not a message of before, is only so when it uses the keys.
-pub fn who_begins(me: Identity, u: Use, from: Address, m: [u8]) -> Option<Public> needs { Crypto } { if opened(me, u, from, m) is .Some((p, _, _, _)) { .Some(p) } else { .None } }
-priv fn opened(me: Identity, u: Use, from: Address, m: [u8]) -> Option<(Public, u64, u32, Came)> needs { Crypto } {
+/// `from`: who it says to be, when that is known.
+pub fn who_begins(me: Identity, u: Use, from: Option<Address>, m: [u8]) -> Option<Public> needs { Crypto } { if opened(me, u, from, m) is .Some((p, _, _, _)) { .Some(p) } else { .None } }
+priv fn opened(me: Identity, u: Use, from: Option<Address>, m: [u8]) -> Option<(Public, u64, u32, Came)> needs { Crypto } {
     if m.len != FIRST_BYTES || std.bytes.load_u32_be(m, 0) != FIRST.to_u32() << 24 { return .None }
-    let .Some(came) = hear_first(me.agree, me.public.agree, prologue(u, from, me.public.address), m[4..m.len]) else { return .None }
+    let .Some(came) = hear_first(me.agree, me.public.agree, prologue(u, from ?? Address {}, me.public.address), m[4..m.len]) else { return .None }
     if came.text.len() != FIRST_TEXT { return .None }
     let .Some(p) = public_at(join(came.text[0..KEY], came.them), 0) else { return .None }
-    if p.address != from { return .None }
+    if from is .Some(a) { if p.address != a { return .None } }
     .Some((p, std.bytes.load_u64_be(came.text, KEY), std.bytes.load_u32_be(came.text, KEY + 8), came))
 }
 
@@ -215,17 +220,19 @@ pub fn Talk.hear(mut t: Talk, me: Identity, head: [u8], back: [u8], m: [u8], now
 priv fn Talk.hear_begin(mut t: Talk, me: Identity, m: [u8], now: i64) -> Heard needs { Crypto } {
     // Both began at once: that of the lower address counts, and the lower one goes on until it is answered.
     if t.started is .Some(_) { if t.me.is_below(t.them.address) { return .No } }
-    let .Some((p, stamp, theirs, came)) = opened(me, t.use_, t.them.address, m) else { return .No }
+    let .Some((p, stamp, theirs, came)) = opened(me, t.use_, .Some(t.them.address), m) else { return .No }
     if p.address != t.them.address || stamp <= t.stamp_in { return .No }
     let .Some(fresh) = random(KEY) else { return .No }
     let ours = fresh_number(t)
-    let number = std.bytes.Bytes.with_capacity(4)
+    let number = std.bytes.Bytes.with_capacity(8)
     number.push_u32_be(ours)
+    number.push_u32_be(t.tell)
     let made = answer(mut came, fresh, number.view_of())
     std.mem.volatile_zero(mut fresh)
     let .Some((keys, body)) = made else { return .No }
     let .Some(s) = session(keys, false, ours, theirs, now) else { return .No }
     t.stamp_in = stamp
+    t.told = std.bytes.load_u32_be(came.text, KEY + 12)
     drop_it(mut t.next)
     t.next.push(move s)
     t.started = .None
@@ -239,9 +246,10 @@ priv fn Talk.hear_answer(mut t: Talk, me: Identity, back: [u8], m: [u8], now: i6
     let .Some(b) = t.started else { return .No }
     if m.len != SECOND_BYTES || std.bytes.load_u32_be(m, 0) != SECOND.to_u32() << 24 || std.bytes.load_u32_be(m, 4) != b.ours { return .No }
     let .Some((keys, number)) = hear_second(b.begun, me.agree, m[8..m.len]) else { return .No }
-    if number.len() != 4 { return .No }
+    if number.len() != 8 { return .No }
     let .Some(s) = session(keys, true, b.ours, std.bytes.load_u32_be(number, 0), now) else { return .No }
     t.started = .None
+    t.told = std.bytes.load_u32_be(number, 4)
     t.step(move s)
     t.heard = now
     // The other one only trusts the new keys when it sees them used.

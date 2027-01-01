@@ -1,0 +1,46 @@
+/// "Who has the keys of this address?" and the answer, so that nobody on the way sees whose keys they are: public keys are as good as
+/// an address. Each side makes a key for this once. It is no proof of anything: the keys prove themselves, as only the right ones give the address.
+namespace edge_seal
+
+pub const ASK: u8 = 4
+pub const TELL: u8 = 5
+/// Question and answer are as long as each other, so that nobody can make us send more than he sent.
+pub const ASK_BYTES: u64 = 4 + KEY + PUBLIC + TAG
+
+/// The secret of a question. Keep it until the answer came.
+pub fn ask_secret() -> Option<Vec<u8>> needs { Crypto } { random(KEY) }
+pub fn ask(secret: [u8]) -> Option<Vec<u8>> needs { Crypto } {
+    let e: Vec<u8> = Vec.filled(KEY, 0u8)
+    let .Some(rest) = random(ASK_BYTES - 4 - KEY) else { return .None }
+    if Crypto.x_public(secret, mut e) != 0 { return .None }
+    .Some(join(join([ASK, 0u8, 0, 0], e), rest))
+}
+priv fn ask_key(shared: [u8], a: [u8], b: [u8]) -> Vec<u8> { std.hash.blake3_derive_key("hmycelium 2027 who has these keys", join(shared, join(a, b))).to_vec() }
+/// `head` is what stands before the answer: to whom, and from whom.
+pub fn tell(me: Identity, head: [u8], m: [u8]) -> Option<Vec<u8>> needs { Crypto } {
+    if m.len != ASK_BYTES || m[0] != ASK { return .None }
+    let .Some(fresh) = random(KEY) else { return .None }
+    let (e, x): (Vec<u8>, Vec<u8>) = (Vec.filled(KEY, 0u8), Vec.filled(KEY, 0u8))
+    let theirs = m[4..4 + KEY].to_vec()
+    let good = Crypto.x_public(fresh, mut e) == 0 && Crypto.x_shared(fresh, theirs, mut x) == 0
+    std.mem.volatile_zero(mut fresh)
+    if !good { return .None }
+    let keys = std.bytes.Bytes.with_capacity(PUBLIC)
+    me.public.put(mut keys)
+    let body: Vec<u8> = Vec.filled(PUBLIC + TAG, 0u8)
+    let h = Crypto.cipher(ask_key(x, theirs, e), 1)
+    let ok = Crypto.seal(h, 0, head, keys.view_of(), mut body) == 0
+    Crypto.cipher_end(h)
+    if ok { .Some(join(join([TELL, 0u8, 0, 0], e), body)) } else { .None }
+}
+/// The keys in an answer to the question with this secret. Whether they are those of the address is for the caller to see.
+pub fn told(secret: [u8], head: [u8], m: [u8]) -> Option<Public> needs { Crypto } {
+    if m.len != ASK_BYTES || m[0] != TELL { return .None }
+    let (a, x, out): (Vec<u8>, Vec<u8>, Vec<u8>) = (Vec.filled(KEY, 0u8), Vec.filled(KEY, 0u8), Vec.filled(PUBLIC, 0u8))
+    let e = m[4..4 + KEY].to_vec()
+    if Crypto.x_public(secret, mut a) != 0 || Crypto.x_shared(secret, e, mut x) != 0 { return .None }
+    let h = Crypto.cipher(ask_key(x, a, e), 0)
+    let ok = Crypto.open(h, 0, head, m[4 + KEY..m.len], mut out) == 0
+    Crypto.cipher_end(h)
+    if ok { public_at(out, 0) } else { .None }
+}

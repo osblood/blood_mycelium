@@ -120,11 +120,11 @@ test "somebody between them cannot be the other one" {
         let t = talk_with(evil, x.b.public, .Edges)
         t.me = x.a.public.address
         let m = t.send(evil, p, std.bytes.of_str("I am a"), x.wall, 10) ?? []
-        assert m.len() == FIRST_BYTES && to_b(mut x, m, 10) is .No && who_begins(x.b, .Edges, x.a.public.address, m) is .None
+        assert m.len() == FIRST_BYTES && to_b(mut x, m, 10) is .No && who_begins(x.b, .Edges, .Some(x.a.public.address), m) is .None
         // What a says to him is no good for b, and what is for a link is no good between edges.
         let l = talk_with(x.a, x.b.public, .Link)
         let m = l.begin(x.a, x.wall, 10) ?? []
-        assert to_b(mut x, m, 10) is .No && who_begins(x.b, .Link, x.a.public.address, m) is .Some(q) && q.address == x.a.public.address
+        assert to_b(mut x, m, 10) is .No && who_begins(x.b, .Link, .Some(x.a.public.address), m) is .Some(q) && q.address == x.a.public.address
         // He answers a in the name of b.
         let first = say_a(mut x, "for b only", 10)
         let false_b = talk_with(evil, x.a.public, .Edges)

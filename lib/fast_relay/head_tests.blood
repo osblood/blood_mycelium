@@ -1,0 +1,35 @@
+namespace fast_relay
+
+test "the cover is SipHash as its authors made it, and comes off only with the key" {
+    // Made with OpenSSL: SipHash-2-4 with 128 bits over the bytes 0 to 15, with that as key too.
+    let k = TagKey { a: 0x0706050403020100, b: 0x0f0e0d0c0b0a0908 }
+    assert sip_two(k, 0x0706050403020100, 0x0f0e0d0c0b0a0908) == (0xbb54b067caa4e26e, 0x77052385bf1533fd)
+    let h = Head { kind: PACKET, from: 70000, dst: edge_seal.Address { hi: 1, lo: 2 }, src: edge_seal.Address { hi: 3, lo: 4 } }
+    let (open, m) = (packet(h, TagKey {}, [9u8; 40]), packet(h, k, [9u8; 40]))
+    assert m.len() == 88 && m.slice(0, 8) == open.slice(0, 8) && m.slice(64, 88) == open.slice(64, 88)
+    for at in [8u64, 16, 24, 32, 48, 56] { assert m.slice(at, at + 8) != open.slice(at, at + 8) }
+    // Every bit of the head, and of what makes the cover, counts.
+    for i in 0u64..80 { let bad = m.clone(); bad[i] ^= 1; let was = bad.clone(); assert !uncover(k, mut bad) && bad == was }
+    let other = m.clone()
+    assert !uncover(TagKey { a: 1, b: 2 }, mut other) && !uncover(TagKey {}, mut other)
+    assert uncover(k, mut m) && head_at(m) is .Some(x) && x.dst == h.dst && x.src == h.src && x.from == 70000
+    let short = m.slice(0, 79)
+    assert !uncover(k, mut short)
+}
+
+test "places of edges are given again, and an edge only sends as itself" {
+    let (r, k) = (relay_of(1, std.crypto.SipKey.from_bytes([5u8; 16])), TagKey { a: 1, b: 2 })
+    let (a, b) = (edge_seal.Address { hi: 3 << 57, lo: 1 }, edge_seal.Address { hi: 3 << 57, lo: 2 })
+    let (at_a, at_b) = (Endpoint { lo: 1, port: 1 }, Endpoint { lo: 2, port: 1 })
+    r.set_near(a, Hop { at: at_a, ours: k, theirs: k })
+    r.set_near(b, Hop { at: at_b, ours: k, theirs: k })
+    r.set_home(a, 1)
+    r.set_home(b, 1)
+    assert r.place(a) == .Some(SUPERS) && r.place(b) == .Some(SUPERS + 1)
+    let good = packet(Head { kind: PACKET, from: SUPERS, dst: b, src: a }, k, [7u8; 32])
+    let false_ = packet(Head { kind: PACKET, from: SUPERS, dst: b, src: b }, k, [7u8; 32])
+    assert r.pass(at_a, mut false_) is .None && r.counts.bad_tag == 1
+    assert r.pass(at_a, mut good) == .Some(at_b) && uncover(k, mut good) && head_at(good) is .Some(h) && h.from == 1 && h.hops == HOPS - 1
+    r.drop_near(a)
+    assert r.who_has(SUPERS) is .None && r.place(edge_seal.Address { hi: 3 << 57, lo: 9 }) == .Some(SUPERS)
+}

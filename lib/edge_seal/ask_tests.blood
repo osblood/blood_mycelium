@@ -1,0 +1,20 @@
+namespace edge_seal
+
+test "keys are asked for and told, and nobody on the way sees whose they are" {
+    provide { Crypto } {
+        let (b, evil, head) = (who(2), who(3), [1u8; 32])
+        let secret = ask_secret() ?? []
+        let q = ask(secret) ?? []
+        let a = tell(b, head, q) ?? []
+        assert q.len() == ASK_BYTES && a.len() == ASK_BYTES
+        assert told(secret, head, a) is .Some(p) && p.address == b.public.address
+        // In the open there is nothing of it.
+        for at in 0..ASK_BYTES - 16 { assert a.slice(at, at + 16) != b.public.sign.slice(0, 16) && a.slice(at, at + 16) != b.public.agree.slice(0, 16) }
+        // Another question, other addresses, or one changed bit: no answer.
+        assert told(ask_secret() ?? [], head, a) is .None && told(secret, [2u8; 32], a) is .None
+        for i in 4..ASK_BYTES { let bad = a.clone(); bad[i] ^= 1; if i != 4 + KEY - 1 || bad[i] & 0x7f != a[i] & 0x7f { assert told(secret, head, bad) is .None } }
+        // Who lies can only tell of himself, and that is another address.
+        assert told(secret, head, tell(evil, head, q) ?? []) is .Some(p) && p.address != b.public.address
+        assert tell(b, head, q.slice(0, 40)) is .None && told(secret, head, q) is .None
+    }
+}

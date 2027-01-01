@@ -2,12 +2,11 @@
 /// straight when that one is on the same network, else over the closest supernode. A second supernode always stands ready.
 namespace supernode_net
 
-// The first byte between edges, beside those of `edge_seal`: who has these keys? The address says whether the answer is true.
-priv const ASK_KEYS: u8 = 4
-priv const TELL_KEYS: u8 = 5
-priv const KEYS_BYTES: u64 = 65
-/// "I do not have the keys of what you sent": after one of two started again.
+/// The first byte between edges, beside those of `edge_seal`. "I do not have the keys of what you sent": after one of two started again.
 priv const NO_KEYS: u8 = 6
+/// The rest of it is random, as a cover needs something that is never twice the same.
+priv const NO_KEYS_BYTES: u64 = 32
+priv fn no_keys() -> Vec<u8> needs { edge_seal.Crypto } { let b = edge_seal.random(NO_KEYS_BYTES) ?? []; if !b.is_empty() { b[0] = NO_KEYS }; b }
 /// After a move the link of before still gets what is on its way.
 priv const AFTER_MOVE: i64 = 5000
 
@@ -46,7 +45,7 @@ priv struct Peer {
     who: edge_seal.Address,
     /// One, when its keys are known.
     talks: Vec<edge_seal.Talk> = [],
-    unsent: Vec<Vec<u8>> = [], asked: i64 = 0, asks: u64 = 0,
+    unsent: Vec<Vec<u8>> = [], asked: i64 = 0, asks: u64 = 0, secret: Vec<u8> = [],
     /// Where it is on our own network, when that works, and when it last did; and what we sent there last.
     direct: fast_relay.Endpoint = fast_relay.Endpoint {}, direct_at: i64 = 0, direct_sent: i64 = 0, used: i64,
 }
@@ -132,10 +131,8 @@ priv fn Edge.ask(mut e: Edge, i: u64) needs { edge_seal.Crypto } {
     if e.peers[i].asked != 0 && e.now - e.peers[i].asked < ASK_EVERY { return () }
     e.peers[i].asked = e.now
     e.peers[i].asks += 1
-    // As long as the answer, so that nobody can make us send more than he sent.
-    let b: Vec<u8> = Vec.filled(KEYS_BYTES, 0u8)
-    b[0] = ASK_KEYS
-    e.go(i, b)
+    if e.peers[i].secret.is_empty() { e.peers[i].secret = edge_seal.ask_secret() ?? [] }
+    if edge_seal.ask(e.peers[i].secret) is .Some(b) { e.go(i, b) }
 }
 
 /// Brings a message to another edge: straight when that worked just now; else over the supernode, and straight too when it
@@ -151,7 +148,7 @@ priv fn Edge.go(mut e: Edge, i: u64, body: [u8]) {
         e.counts.sent_direct += 1
     }
     if !straight && !e.links.is_empty() && e.links[0].theirs.is_set() {
-        e.out.push(Out { to: e.links[0].at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, dst: who, src: me }, e.links[0].theirs, body) })
+        e.out.push(Out { to: e.links[0].at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, from: e.links[0].talk.told, dst: who, src: me }, e.links[0].theirs, body) })
     }
 }
 
@@ -163,11 +160,12 @@ pub fn Edge.hear(mut e: Edge, from: fast_relay.Endpoint, m: [u8]) needs { edge_s
     match h.kind {
         fast_relay.PACKET => {
             // Only from a supernode with which we have a link. The seal is what counts; this keeps strangers from making us work.
-            for l in e.links { if l.at == from { if fast_relay.has_tag(l.ours, m) { e.hear_edge(h, body, .None); return () } } }
+            let open = m.to_vec()
+            for l in e.links { if l.at == from { if fast_relay.uncover(l.ours, mut open) { if fast_relay.head_at(open) is .Some(x) { e.hear_edge(x, open[fast_relay.HEAD..open.len()], .None) }; return () } } }
             e.counts.refused += 1
         }
         fast_relay.DIRECT => e.hear_edge(h, body, .Some(from)),
-        fast_relay.LINK => for i in 0..e.links.len() { if e.links[i].address == h.src && e.links[i].at == from { e.hear_link(i, h, body); return () } },
+        fast_relay.LINK => for i in 0..e.links.len() { if e.links[i].number == h.from && e.links[i].at == from { e.hear_link(i, body); return () } },
         fast_relay.PROBED => if body.len == 16 && std.bytes.load_u64_be(body, 0) == e.nonce {
             for i in 0..e.far.len() { if e.far[i].known.at == from { e.far[i].heard = e.now; e.far[i].us = std.num.max(e.us - std.bytes.load_u64_be(body, 8).to_i64(), 1) } }
         },
@@ -196,31 +194,33 @@ priv fn Edge.call(e: Edge, kind: u8) -> Vec<u8> {
 }
 priv fn Edge.take_keys(mut e: Edge, i: u64, p: edge_seal.Public) needs { edge_seal.Crypto } {
     e.peers[i].talks = [edge_seal.talk_with(e.me, p, .Edges)]
+    std.mem.volatile_zero(mut e.peers[i].secret)
+    e.peers[i].secret = []
     for x in std.mem.take(mut e.peers[i].unsent) { e.seal_for(i, x) }
 }
 
 /// An answer to somebody of whom nothing is proven: the way it came.
 priv fn Edge.back(mut e: Edge, h: fast_relay.Head, straight: Option<fast_relay.Endpoint>, body: [u8]) {
+    if body.len == 0 { return () }
     let head = fast_relay.Head { kind: if straight is .None { fast_relay.PACKET } else { fast_relay.DIRECT }, dst: h.src, src: h.dst }
     if straight is .Some(at) { e.out.push(Out { to: at, bytes: fast_relay.packet(head, fast_relay.TagKey {}, body) }) }
-    else if !e.links.is_empty() && e.links[0].theirs.is_set() { e.out.push(Out { to: e.links[0].at, bytes: fast_relay.packet(head, e.links[0].theirs, body) }) }
+    else if !e.links.is_empty() && e.links[0].theirs.is_set() { head.from = e.links[0].talk.told; e.out.push(Out { to: e.links[0].at, bytes: fast_relay.packet(head, e.links[0].theirs, body) }) }
 }
 priv fn Edge.hear_edge(mut e: Edge, h: fast_relay.Head, body: [u8], straight: Option<fast_relay.Endpoint>) needs { edge_seal.Crypto } {
     if h.dst != e.address() || h.src == h.dst || body.len == 0 { return () }
     if !e.may(h.src) { e.counts.refused += 1; return () }
-    if body[0] == ASK_KEYS {
-        if body.len != KEYS_BYTES { return () }
-        let b = std.bytes.Bytes.with_capacity(KEYS_BYTES)
-        b.push_byte(TELL_KEYS)
-        e.me.public.put(mut b)
-        e.back(h, straight, b.view_of())
+    if body[0] == edge_seal.ASK {
+        if e.tokens == 0 { return () }
+        e.tokens -= 1
+        if edge_seal.tell(e.me, fast_relay.under(h.src, h.dst), body) is .Some(b) { e.back(h, straight, b) }
         return ()
     }
-    if body[0] == TELL_KEYS {
+    if body[0] == edge_seal.TELL {
         // Anybody may bring the keys: only the right ones give this address.
-        if body.len != KEYS_BYTES { return () }
-        let (.Some(i), .Some(p)) = (e.peer_at.get_cloned(h.src), edge_seal.public_at(body, 1)) else { return () }
-        if p.address == h.src && e.peers[i].talks.is_empty() { e.take_keys(i, p) } else { e.counts.refused += 1 }
+        let .Some(i) = e.peer_at.get_cloned(h.src) else { return () }
+        if !e.peers[i].talks.is_empty() || e.peers[i].secret.is_empty() { return () }
+        let p = edge_seal.told(e.peers[i].secret, fast_relay.under(h.dst, h.src), body)
+        if p is .Some(x) && x.address == h.src { e.take_keys(i, x) } else { e.counts.refused += 1 }
         return ()
     }
     let known = false
@@ -228,9 +228,9 @@ priv fn Edge.hear_edge(mut e: Edge, h: fast_relay.Head, body: [u8], straight: Op
     if !known {
         if e.tokens == 0 { return () }
         e.tokens -= 1
-        if body[0] == edge_seal.DATA { e.back(h, straight, [NO_KEYS]); return () }
+        if body[0] == edge_seal.DATA { e.back(h, straight, no_keys()); return () }
         if body[0] != edge_seal.FIRST { return () }
-        let .Some(p) = edge_seal.who_begins(e.me, .Edges, h.src, body) else { e.counts.refused += 1; return () }
+        let .Some(p) = edge_seal.who_begins(e.me, .Edges, .Some(h.src), body) else { e.counts.refused += 1; return () }
         let .Some(i) = e.peer(h.src) else { return () }
         if e.peers[i].talks.is_empty() { e.peers[i].talks.push(edge_seal.talk_with(e.me, p, .Edges)) }
         for x in std.mem.take(mut e.peers[i].unsent) { e.seal_for(i, x) }
@@ -238,7 +238,7 @@ priv fn Edge.hear_edge(mut e: Edge, h: fast_relay.Head, body: [u8], straight: Op
     let .Some(i) = e.peer_at.get_cloned(h.src) else { return () }
     let (there, back) = (fast_relay.under(h.dst, h.src), fast_relay.under(h.src, h.dst))
     if body[0] == NO_KEYS { if e.peers[i].talks[0].renew(e.me, e.wall, e.now) is .Some(m) { e.go(i, m) }; return () }
-    if !e.peers[i].talks[0].knows(body) { if e.tokens > 0 { e.tokens -= 1; e.back(h, straight, [NO_KEYS]) }; return () }
+    if !e.peers[i].talks[0].knows(body) { if e.tokens > 0 { e.tokens -= 1; e.back(h, straight, no_keys()) }; return () }
     let heard = e.peers[i].talks[0].hear(e.me, there, back, body, e.now)
     let (sends, text, good): (Vec<Vec<u8>>, Vec<u8>, bool) = ([], [], false)
     match heard {
@@ -268,10 +268,11 @@ priv fn Edge.say(mut e: Edge, i: u64, text: [u8]) needs { edge_seal.Crypto } {
     if e.links[i].talk.send(e.me, under, text, e.wall, e.now) is .Some(m) { e.link_out(i, m) }
 }
 priv fn Edge.link_out(mut e: Edge, i: u64, m: [u8]) {
-    e.out.push(Out { to: e.links[i].at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.LINK, dst: e.links[i].address, src: e.address() }, fast_relay.TagKey {}, m) })
+    e.out.push(Out { to: e.links[i].at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.LINK, from: if e.links[i].talk.told == 0 { fast_relay.EDGE } else { e.links[i].talk.told }, dst: edge_seal.Address {}, src: edge_seal.Address {} }, fast_relay.TagKey {}, m) })
 }
-priv fn Edge.hear_link(mut e: Edge, i: u64, h: fast_relay.Head, body: [u8]) needs { edge_seal.Crypto } {
-    let (there, back) = (fast_relay.under(h.dst, h.src), fast_relay.under(h.src, h.dst))
+priv fn Edge.hear_link(mut e: Edge, i: u64, body: [u8]) needs { edge_seal.Crypto } {
+    let (me, it) = (e.address(), e.links[i].address)
+    let (there, back) = (fast_relay.under(me, it), fast_relay.under(it, me))
     let was = e.links[i].talk.turn
     let (sends, text): (Vec<Vec<u8>>, Vec<u8>) = ([], [])
     match e.links[i].talk.hear(e.me, there, back, body, e.now) {
@@ -425,3 +426,10 @@ pub fn Edge.is_straight(e: Edge, who: edge_seal.Address) -> bool { if e.peer_at.
 
 // For tests, which are in another file.
 priv fn edge_hears(mut e: Edge, h: fast_relay.Head, body: [u8], at: fast_relay.Endpoint) needs { edge_seal.Crypto } { e.hear_edge(h, body, .Some(at)) }
+priv fn edge_question(mut e: Edge, who: edge_seal.Address) -> Vec<u8> needs { edge_seal.Crypto } {
+    let .Some(i) = e.peer(who) else { return [] }
+    for k in 0..e.peers[i].talks.len() { e.peers[i].talks[k].close() }
+    e.peers[i].talks.clear()
+    e.peers[i].secret = edge_seal.ask_secret() ?? []
+    edge_seal.ask(e.peers[i].secret) ?? []
+}
