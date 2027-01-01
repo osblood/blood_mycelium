@@ -14,23 +14,43 @@
 ```bash
 make supernodes             # builds both
 make test-supernodes        # needs sudo
-make simulate               # 20 supernodes and 100 edges in one container, five minutes
+make simulate               # 20 supernodes and 100 edges in one container, seven minutes
+make simulate-fast          # the same as root, with the relay in the kernel
+make test-iperf             # iperf3 over the interface, over one to four supernodes
 ```
 
 How to use them is in the manual, chapter *The network of supernodes*. They are Hero services as all others: methods with a schema, called through hero_router, and run by hero_proc.
 
 ## What an edge does
 
-1. It calls on its own network, and measures how far each supernode is.
+1. It calls on its own network, over IPv6 and IPv4, and measures how far each supernode is.
 2. It makes a link with the closest one and with the next. It signs a row: "I am at 2".
 3. A packet for somebody on the same network goes straight. Else it goes to the supernode.
 4. When a supernode is silent for 2.6 seconds, the second one takes over. One that stops on purpose says so, and then nothing is silent.
 5. When both are gone, it asks all others, and takes the first that answers.
 6. Is it far from home after that, it asks the closer ones every five seconds, and goes back.
 
+## Ways over several supernodes
+
+Two supernodes that do not reach each other, or only slowly, use one or two others on the way, so at most four. How it works, and what it cannot do, is in the manual, chapter *Ways over several supernodes*. What it costs, in a test without sockets:
+
+| | 100 supernodes | 200 | 400 |
+|---|---|---|---|
+| All is well: messages a second from each | 123 | 248 | 498 |
+| The internet falls in two halves, and 4 supernodes reach both: until each reaches each again | 1.6 s | 1.6 s | 1.6 s |
+| Messages from each in that time | 360 | 711 | 1,437 |
+| After that, a second, from each | 107 | 212 | 426 |
+| And from each of the 4 in the middle | 183 | 493 | 1,594 |
+
+So it grows with the number of supernodes, and not with its square. The four in the middle also carry all packets between the halves: with so few, those are the limit.
+
+400 random networks were tested, with cables of all lengths, and with cables that break and heal: each way was found, and no packet went in a circle.
+
 ## What was tested
 
 Twenty supernodes and a hundred edges together, with all that can go wrong: [Simulated](09_simulated.md).
+
+TCP and UDP with `iperf3` over the interface, between containers: [iperf3](10_iperf.md).
 
 With the real apps, on one machine:
 
@@ -93,10 +113,10 @@ A supernode itself sees the addresses, as it has to know where to send.
 ## What is not good yet
 
 - **A supernode that starts has to check a million signatures: about two minutes on one core** (calculated). More cores, or keeping the table on disk, makes that short.
-- **We do not know yet whether XDP is faster in the whole path.** There and back took 175 to 277 µs with the kernel, and 123 to 261 µs with the app. One TCP connection had 394 to 584 Mbit/s with the kernel, and 541 to 1,355 with the app. Large builds of others ran on the machine during some of these tests, so the numbers cannot be compared. It has to be measured again on a quiet machine, and with real cards.
-- The edge is one thread, and seals one packet at a time. So it is probably the edge that limits the speed.
+- **XDP is faster than the app, but on virtual cables only when it has a processor of its own:** see [iperf3](10_iperf.md). With real cards it was not measured.
+- The edge has one thread, and seals one packet at a time. It is the limit: about 2 Gbit/s, also straight to a neighbour.
 - In a container, Linux lets packets of XDP wait unless the other end of the virtual cable has a program too: run `hmycelium_supernode cable NAME` on the machine.
 - The kernel does IPv4 between supernodes. Over IPv6 the app does it, and that was not tested with real sockets.
 - Anybody can connect to a supernode. There is no list of edges.
 - Messages between services, as the old `hmycelium` has them, are not in the edge. Programs use normal IPv6 over its interface.
-- Not tested: two real machines, real network cards, and edges behind a home router.
+- Not tested: two real machines, real network cards, and real home routers.

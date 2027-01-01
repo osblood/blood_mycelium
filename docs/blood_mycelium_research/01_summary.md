@@ -2,7 +2,7 @@
 
 **Keep the fixed address of each edge, and let every supernode know where all edges are. With a million edges and 4,000 supernodes this is small: about 34 MB of memory and 0.2 Mbit/s of updates on each supernode.**
 
-<!-- mdbooklet:image width="92%" align="center" caption="A packet passes two supernodes at most: every supernode can reach every other one directly" -->
+<!-- mdbooklet:image width="92%" align="center" caption="A packet passes two supernodes when all is well: every supernode can reach every other one directly. Over up to four when that is broken or slow" -->
 ![The path of a packet between two edges](svg/01_path.svg)
 
 **It was built after this research: see [What is built](08_built.md).**

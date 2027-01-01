@@ -8,6 +8,7 @@
     world.py mesh       each edge sends to each other one: 9,900 ways
     world.py bulk       TCP as fast as it goes
     world.py faults     supernodes come, stop and die, a region and homes lose the internet, while 1,000 flows go on
+    world.py detours    cables between regions get slow, then six of the ten break: ways over three and four supernodes
     world.py after      and is all well again?
     world.py verdict    what was good and what was not; fails when something was not
 
@@ -245,6 +246,7 @@ def mesh_of(name, secs, rate):
     # One round first: all make their keys with each other then, 4,950 pairs at once.
     first = load("packets", name + "_first", ours(), flows, 2, 1)
     time.sleep(0.6); tr, te, a, t = traffic(supers), traffic(EDGES), worked(), time.time(); got = load("packets", name, ours(), flows, secs, rate); b, spent = worked(), time.time() - t; time.sleep(0.6); tr2, te2 = traffic(supers), traffic(EDGES)
+    json.dump([dict(a=f["a"], b=f["b"], got=f["got"], took=f["took"]) for f in got], open(SIM + "/last.json", "w"))
     passed = added(tr, tr2); us = sum(b[s][0] - a[s][0] for s in supers); eus = sum(b[e][0] - a[e][0] for e in EDGES); sent = sum(f["sent"] for f in got)
     return dict(secs=secs, rate=rate, first=summed(first), all=summed(got), kinds=by_kind(got), longer=longer(got), passed=passed, edges=added(te, te2), passes_each=round((passed["by_program"] + passed["by_kernel"]) / max(1, sum(f["sent"] for f in got if kind_of(f["a"], f["b"]) != "in one home")), 3),
         us_per_pass=round(us / max(passed["by_program"], 1), 2), us_per_packet_edge=round(eus / max(1, 2 * sent), 2), work=dict(edge=between(a, b, spent, EDGES), super=between(a, b, spent, supers)), load_of_machine=os.getloadavg()[0])
@@ -274,15 +276,13 @@ def bulk():
 
 # --- what goes wrong
 
+def link(a, b, how):
+    a, b = sorted((a, b)); at = "10.0.%d" % (a * 8 + b); inside("r%d" % a, "ip", "link", "set", "tor%d" % b, how)
+    # Linux forgets the ways over a cable that was down.
+    if how == "up": ip("r%d" % a, "route replace 10.%d.0.0/16 via %s.2" % (10 + b, at)); ip("r%d" % b, "route replace 10.%d.0.0/16 via %s.1" % (10 + a, at))
 def links(r, how):
     for o in range(5):
-        if o != r: inside("r%d" % r, "ip", "link", "set", "tor%d" % o, how)
-    if how == "up":
-        for o in range(5):
-            if o == r: continue
-            a, b = sorted((r, o)); link = "10.0.%d" % (a * 8 + b)
-            # Linux forgets the ways over a cable that was down.
-            ip("r%d" % r, "route replace 10.%d.0.0/16 via %s.%d" % (10 + o, link, 2 if r == a else 1)); ip("r%d" % o, "route replace 10.%d.0.0/16 via %s.%d" % (10 + r, link, 1 if r == a else 2))
+        if o != r: link(r, o, how)
 def wan(h, how):
     R = "r" + h[1]; inside(R, "ip", "link", "set", h, how)
     if how == "up": ip(h, "route replace default via 10.%d.%d.1" % (10 + int(h[1]), 21 + int(h[2])))
@@ -332,14 +332,47 @@ def faults():
     for o in out:
         s = o["back_s"] or o["silence_s"]; print("%-62s %8d %8s %8s %8d %8d" % (o["what"], o["cut_flows"] or o["silent"], s.get("p50", "-"), s.get("most", "-"), o["never"], o["lost"]), " ".join("%s %d" % (k.replace("_", " "), v) for k, v in o["why"].items() if v))
 
+# Slow are all ways from Europe but one, and that from America to Asia: the fast way from Europe to Asia goes over America and Australia.
+SLOW = [(0, 2), (0, 4), (0, 3), (1, 2)]; SLOW_MS = 400
+# These four still work, and all regions hang together: from Brazil or Europe to Asia it takes four supernodes.
+WHOLE = [(0, 1), (1, 3), (1, 4), (2, 4)]
+def delays(slow):
+    for (a, b), ms in FAR.items():
+        if (a, b) in SLOW:
+            for me, o in ((a, b), (b, a)): inside("r%d" % me, "tc", "qdisc", "change", "dev", "tor%d" % o, "root", "netem", "limit", "200000", "delay", "%sms" % (SLOW_MS if slow else ms), "loss", "%s%%" % FAR_LOSS)
+def regions(far):
+    """The shortest way between two regions with three cables at most, and how many it has."""
+    d = {(a, b): (0, 0) if a == b else (far.get((min(a, b), max(a, b)), 1e9), 1) for a in range(5) for b in range(5)}; one = dict(d)
+    for _ in range(2): d = {(a, b): min([d[a, b]] + [(d[a, k][0] + one[k, b][0], d[a, k][1] + 1) for k in range(5) if k not in (a, b)]) for a in range(5) for b in range(5)}
+    return d
+def steps_of(supers): return {s: [(l.get("steps"), l.get("over"), l.get("ms")) for l in json.loads(ask(s, "supernodes", "--json").stdout)] for s in supers}
+def detours():
+    flows = [(a, b) for a in EDGES for b in random.sample([b for b in EDGES if W[b]["region"] != W[a]["region"]], 10)]; out = {}
+    def went(name, far, f, settle, mesh=True):
+        """Something changes while 1,000 flows go on; then, when all is settled, each edge sends to each other one."""
+        done = load("packets", "d_" + name, ours(), flows, settle + 2, 20, wait=False); time.sleep(2); t = time.time(); f(); took = time.time() - t; got = done(); best = regions(far); late = time.time() - 4
+        # A silence that began when it changed, or after.
+        gaps = [(b or 1e12) - max(a, t) for g in got for a, b in g["gaps"] if (b or 1e12) > t + 0.3]; ways = steps_of(SUPERS); said = [s for w in ways.values() for s in w]
+        x = dict(silent=len(gaps), silence_s=spread([g for g in gaps if g < 1e6]), never=sum(g > 1e6 for g in gaps), lost=sum(g["sent"] - g["got"] for g in got), sent=sum(g["sent"] for g in got), took=round(took, 2), steps={str(k): sum(s[0] == k for s in said) for k in range(4)})
+        if mesh:
+            m = mesh_of("m_" + name, 5, 2); g = json.load(open(SIM + "/last.json")); more = sorted((at_part({int(k): v for k, v in f["took"].items()}, .5) - near_ms(f["a"]) - near_ms(f["b"]) - best[W[f["a"]]["region"], W[f["b"]]["region"]][0], f["a"], f["b"]) for f in g if f["got"] and W[f["a"]]["region"] != W[f["b"]]["region"])
+            longest = [f for f in g if f["got"] and best[W[f["a"]]["region"], W[f["b"]]["region"]][1] == 3]
+            x.update(mesh=m["all"], passed=m["passed"], passes_each=m["passes_each"], more_ms_p50=round(more[len(more) // 2][0], 2), more_ms_most=round(more[-1][0], 2), over_four=len(longest), over_four_silent=sum(f["got"] == 0 for f in g if best[W[f["a"]]["region"], W[f["b"]]["region"]][1] == 3), europe_asia_ms=round(st.median(at_part({int(k): v for k, v in f["took"].items()}, .5) for f in g if f["got"] and {W[f["a"]]["region"], W[f["b"]]["region"]} == {0, 2}), 1))
+        out[name] = x; print("%-7s silent %d of %d flows, at most %s s, never again %d; links on a way: %s%s" % (name, x["silent"], len(got), x["silence_s"].get("most", 0), x["never"], x["steps"], "; %d ways, without answer %d, Europe to Asia %.0f ms, %.1f ms more than the best way, %.1f at most" % (x["mesh"]["ways"], x["mesh"]["silent"], x["europe_asia_ms"], x["more_ms_p50"], x["more_ms_most"]) if mesh else ""))
+    went("slow", {k: SLOW_MS if k in SLOW else v for k, v in FAR.items()}, lambda: delays(True), 28)
+    went("fast", FAR, lambda: delays(False), 12, False)
+    went("broken", {k: v for k, v in FAR.items() if k in WHOLE}, lambda: [link(a, b, "down") for a, b in FAR if (a, b) not in WHOLE], 10)
+    went("whole", FAR, lambda: [link(a, b, "up") for a, b in FAR if (a, b) not in WHOLE], 10, False)
+    keep("detours", out)
+
 def after():
     wait_for("each edge has two supernodes", has_two, EDGES, 60); wait_for("each supernode knows all edges", knows_all(19), SUPERS, 60)
     x = mesh_of("after", 5, 2); x["supers_used"] = len(used()); keys = had("keys"); x["same_address"] = all(state(n)["address"] == keys[n]["address"] for n in NODES); said(keep("after", x))
 
 def verdict():
-    m, s, q, h, b, f, a = map(had, ("measure", "start", "quiet", "mesh", "bulk", "faults", "after")); bad = []
+    m, s, q, h, b, f, a, d = map(had, ("measure", "start", "quiet", "mesh", "bulk", "faults", "after", "detours")); bad = []
     def check(what, yes, how=""): print("  %s: %s %s" % ("good " if yes else "WRONG", what, how)); bad.append(what) if not yes else None
-    if not all((m, s, q, h, b, f, a)): raise SystemExit("not all steps have run")
+    if not all((m, s, q, h, b, f, a, d)): raise SystemExit("not all steps have run")
     check("the small internet is as it should be", abs(m["off_ms_least"]) < 1 and m["off_ms_most"] < 3, "%s to %s ms off" % (m["off_ms_least"], m["off_ms_most"]))
     check("each edge is at a supernode of its own region, some seconds after the start", q["close"] == 100, str(q["close"])); check("in each home all found each other, and nobody else", s["neighbours_right"] == 100, str(s["neighbours_right"]))
     for what, x in (("", h), (" after all that went wrong", a)):
@@ -355,11 +388,16 @@ def verdict():
             # Of each window of 8 to 14 s, what the small internet loses by itself is some 60 to 130 packets.
             check("%s, and no more is lost than always" % e["what"], e["lost"] < 200, "%d packets" % e["lost"])
         if "asia are killed" in e["what"]: check("a whole region is gone, and all go on within 4.5 s", e["silence_s"]["most"] < 4.5, "%s s" % e["silence_s"]["most"])
+    for what, x in (("slow", d["slow"]), ("broken", d["broken"])):
+        check("cables %s: each edge reaches each other one" % what, x["mesh"]["silent"] == 0 and x["mesh"]["ways"] == 9900 and x["never"] == 0); check("cables %s: no more is lost than the cables lose, and nothing in a circle" % what, x["mesh"]["lost_percent"] < 0.2 and x["passed"]["too_far"] == 0, "%s%%" % x["mesh"]["lost_percent"])
+        check("cables %s: ways over four supernodes work" % what, x["over_four"] > 0 and x["over_four_silent"] == 0 and x["passes_each"] <= 4, "%d ways" % x["over_four"])
+    check("cables slow: the ways found are close to the best there are", d["slow"]["more_ms_most"] < 45 and d["slow"]["europe_asia_ms"] < 250, "%s ms more at most; Europe to Asia %s ms" % (d["slow"]["more_ms_most"], d["slow"]["europe_asia_ms"])); check("cables broken: all go on within 4.5 s", d["broken"]["silence_s"]["most"] < 4.5, "%s s" % d["broken"]["silence_s"]["most"])
+    for n in ("slow", "fast", "whole"): check("when cables get slow, no flow is silent for longer than the slow way takes" if n == "slow" else "no flow goes silent when cables get %s again" % n, d[n]["silent"] == 0 or n == "slow" and d[n]["silence_s"]["most"] < 1, str(d[n]["silent"]))
     check("after it all, edges are close to their supernode again", a["longer"]["more_ms_p99"] < 5, "%s ms more than the shortest way" % a["longer"]["more_ms_p99"]); check("all have the address of before", a["same_address"])
     keep("verdict", dict(bad=bad)); print("all good" if not bad else "%d wrong" % len(bad)); sys.exit(bool(bad))
 
 if __name__ == "__main__":
-    steps = dict(up=up, measure=measure, start=start, quiet=quiet, mesh=mesh, bulk=bulk, faults=faults, after=after, verdict=verdict)
+    steps = dict(up=up, measure=measure, start=start, quiet=quiet, mesh=mesh, bulk=bulk, faults=faults, detours=detours, after=after, verdict=verdict)
     if len(sys.argv) != 2 or sys.argv[1] not in steps: sys.exit(__doc__)
     text = open("%s/%s.txt" % (OUT, sys.argv[1]), "w")
     def print(*a, real=print, **k): real(*a, **k); real(*a, file=text, flush=True)

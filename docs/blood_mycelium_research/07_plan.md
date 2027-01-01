@@ -10,6 +10,8 @@
 | 4. Relay in the kernel (XDP), and the same in the app | made; both decide the same |
 | 5. The two apps, as Hero services with methods and a command line | made, not installed anywhere. See [What is built](08_built.md) |
 | A simulator: 20 supernodes, 100 edges, five regions, NAT | made: [Simulated](09_simulated.md) |
+| Ways over three and four supernodes, when the straight one is broken or slow | made: [What is built](08_built.md) |
+| iperf3 over the interface, in containers | made: [iperf3](10_iperf.md) |
 | 6. The list of supernodes from the Blood ledger, with votes | **waits for the ledger**; a file until then |
 | 7. XDP between two real machines | to do: it needs a second machine |
 | 8. Somebody from outside looks at the seal | to do, before it carries what matters |

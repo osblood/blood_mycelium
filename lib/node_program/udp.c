@@ -4,6 +4,8 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <stdint.h>
 #include <string.h>
@@ -87,6 +89,48 @@ int32_t node_send(int32_t fd, const uint8_t *b, size_t len) {
 #endif
     }
     return sent;
+}
+/* Calls on the own network over IPv4, for networks where IPv6 is off: as mycelium_ear, _call and _hear, by broadcast. The port is shared too. */
+int32_t node_ear4(int32_t port) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0), one = 1;
+    struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
+    if (fd < 0) return -errno;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+#ifdef __APPLE__
+    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one);
+#endif
+    setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof one);
+    if (bind(fd, (struct sockaddr *)&at, sizeof at)) { int e = errno; close(fd); return -e; }
+    return fd;
+}
+static int is_lan(const struct ifaddrs *i) { return i->ifa_addr && i->ifa_addr->sa_family == AF_INET && i->ifa_netmask && (i->ifa_flags & IFF_UP) && (i->ifa_flags & IFF_BROADCAST) && !(i->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT)); }
+static uint32_t v4(const struct sockaddr *a) { struct sockaddr_in x; memcpy(&x, a, sizeof x); return x.sin_addr.s_addr; }
+/* On how many networks it left. */
+int32_t node_call4(int32_t fd, int32_t port, const uint8_t *b, size_t len) {
+    struct ifaddrs *all = NULL; int n = 0;
+    if (getifaddrs(&all)) return -errno;
+    for (struct ifaddrs *i = all; i; i = i->ifa_next) {
+        if (!is_lan(i)) continue;
+        struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port), .sin_addr.s_addr = v4(i->ifa_addr) | ~v4(i->ifa_netmask)};
+        if (sendto(fd, b, len, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof to) == (ssize_t)len) n++;
+    }
+    freeifaddrs(all);
+    return n;
+}
+/* One call that came, and who called, as an address of IPv6. Less than 0: none. 0: not of a neighbour, and that is not heard. */
+int32_t node_hear4(int32_t fd, uint8_t *b, size_t len, uint8_t *from, size_t from_len) {
+    struct sockaddr_in at; socklen_t k = sizeof at; struct ifaddrs *all = NULL; int near = 0;
+    if (from_len != 16) return -EINVAL;
+    ssize_t n = recvfrom(fd, b, len, MSG_DONTWAIT, (struct sockaddr *)&at, &k);
+    if (n < 0) return -errno;
+    if (getifaddrs(&all)) return 0;
+    for (struct ifaddrs *i = all; i && !near; i = i->ifa_next) near = is_lan(i) && ((v4(i->ifa_addr) ^ at.sin_addr.s_addr) & v4(i->ifa_netmask)) == 0;
+    freeifaddrs(all);
+    if (!near) return 0;
+    memset(from, 0, 10); from[10] = from[11] = 0xff; memcpy(from + 12, &at.sin_addr, 4);
+    return (int32_t)n;
 }
 /* Microseconds that only go forward, and nanoseconds of the real time. */
 int64_t node_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000; }

@@ -4,7 +4,7 @@ CONTRACT = blood_mycelium
 PKG      = hmycelium
 
 ##@ blood_mycelium
-.PHONY: test-pair performance manual supernodes test-supernodes kernel simulate gen-supernodes gen-check-supernodes
+.PHONY: test-pair performance manual supernodes test-supernodes kernel simulate simulate-fast sim-ready test-iperf gen-supernodes gen-check-supernodes
 test-pair: ## Nodes of root and of this user on this machine, with interfaces, messages and speed. Needs sudo and `make release`
 	@integration_test/pair.sh $(CURDIR)/target/hmycelium
 performance: ## Two nodes in boxes, beside the Rust program: 12 minutes. First: make release
@@ -50,12 +50,20 @@ test-supernodes: supernodes ## Both as real services, in networks of their own o
 	@integration_test/relay_same.sh
 	@integration_test/supernodes.py
 	@integration_test/services.sh
-simulate: supernodes ## 20 supernodes and 100 edges in one container, on a small internet of its own: what works, how fast, and what breaks. Five minutes; drives it with hflow; writes docs/blood_mycelium_research/09_simulated.md
-	@mkdir -p target/sim_bin target/simulator
-	@for f in target/hmycelium_edge target/hmycelium_supernode simulator/world.py; do cp $$f target/sim_bin/new && mv -f target/sim_bin/new target/sim_bin/$$(basename $$f); done
-	@gcc -O2 -Wall -Wextra -pthread simulator/load.c -lm -o target/sim_load && mv -f target/sim_load target/sim_bin/load
+test-iperf: supernodes ## iperf3, TCP and UDP, over the tun interface of two edges in containers, over one to four supernodes, by the app and by the kernel. Needs sudo
+	@sudo -n docker image inspect localhost/test_mycelium_sim:1 > /dev/null 2>&1 || podman save localhost/test_mycelium_sim:1 | sudo -n docker load
+	@integration_test/iperf.py
+simulate: sim-ready ## 20 supernodes and 100 edges in one container, on a small internet of its own: what works, how fast, and what breaks. Seven minutes; drives it with hflow; writes docs/blood_mycelium_research/09_simulated.md
 	@lab test --hflow --scenario network
 	@python3 simulator/report.py
+simulate-fast: sim-ready ## The same in a container of root, where the supernodes pass packets on in the kernel (XDP). Needs sudo. By hand.sh and not by hflow: the system service of root mounts no folders of another user
+	@sudo -n docker image inspect localhost/test_mycelium_sim:1 > /dev/null 2>&1 || podman save localhost/test_mycelium_sim:1 | sudo -n docker load
+	@SIM_FAST=1 simulator/hand.sh new up measure start quiet mesh bulk faults detours after verdict gone
+	@python3 simulator/report.py
+sim-ready: supernodes
+	@mkdir -p target/sim_bin target/simulator target/simulator_fast
+	@for f in target/hmycelium_edge target/hmycelium_supernode simulator/world.py; do cp $$f target/sim_bin/new && mv -f target/sim_bin/new target/sim_bin/$$(basename $$f); done
+	@gcc -O2 -Wall -Wextra -pthread simulator/load.c -lm -o target/sim_load && mv -f target/sim_load target/sim_bin/load
 kernel: ## After a change of lib/fast_relay/relay.bpf.c: make relay_code.h from it. Needs clang, on Linux
 	@mkdir -p target && clang -O2 -target bpf -mcpu=v3 -I/usr/include/$$(uname -m)-linux-gnu -c lib/fast_relay/relay.bpf.c -o target/relay.o
 	@python3 lib/fast_relay/make_code.py target/relay.o lib/fast_relay/relay_code.h

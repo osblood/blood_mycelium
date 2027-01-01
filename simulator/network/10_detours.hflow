@@ -1,0 +1,5 @@
+# Four cables between regions get slow, and later six of the ten break: packets go over three and four supernodes.
+flow blood_mycelium_sim_detours "Slow and broken cables between regions"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='detours')
+output said = done.said

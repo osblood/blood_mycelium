@@ -8,6 +8,7 @@ priv const CALLS: i32 = 9661
 priv const UDP: u64 = 1
 priv const TUN: u64 = 2
 priv const EAR: u64 = 3
+priv const EAR4: u64 = 4
 priv const PEERS_SHOWN: u64 = 1000
 /// The whole network: 600::/7.
 priv const NET: edge_seal.Address = edge_seal.Address { hi: 0x0600000000000000 }
@@ -53,7 +54,11 @@ priv fn round(me: edge_seal.Identity, first: edge.Settings, version: u64, board:
     defer mycelium_node.Wires.shut(poll)
     let ear = if first.discovery { mycelium_node.Wires.ear(CALLS) } else { -1 }
     defer { if ear >= 0 { mycelium_node.Wires.shut(ear) } }
+    // Many networks have no IPv6, such as those of Docker.
+    let ear4 = if first.discovery { node_program.Udp.ear4(CALLS) } else { -1 }
+    defer { if ear4 >= 0 { mycelium_node.Wires.shut(ear4) } }
     let _ = mycelium_node.Wires.watch(poll, fd, UDP, 0)
+    if ear4 >= 0 { let _ = mycelium_node.Wires.watch(poll, ear4, EAR4, 0) }
     if ear >= 0 { let _ = mycelium_node.Wires.watch(poll, ear, EAR, 0) }
     let card = Card { name: first.interface.clone() }
     defer { if card.fd >= 0 { mycelium_node.Wires.shut(card.fd) } }
@@ -84,6 +89,12 @@ priv fn round(me: edge_seal.Identity, first: edge.Settings, version: u64, board:
             match std.bytes.load_u64_le(tokens, i * 8) {
                 UDP => for (from, m) in node_program.take(fd, mut room) { e.hear(from, m) },
                 TUN => for _ in 0..64 { let k = mycelium_node.Wires.tun_read(card.fd, mut one); if k <= 0 { break }; let _ = e.send(one[0..k.to_u64()]) },
+                EAR4 => for _ in 0..16 {
+                    let from: Vec<u8> = Vec.filled(16, 0u8)
+                    let k = node_program.Udp.hear4(ear4, mut one, mut from)
+                    if k < 0 { break }
+                    if k > 0 { e.hear(fast_relay.Endpoint { hi: std.bytes.load_u64_be(from, 0), lo: std.bytes.load_u64_be(from, 8) }, one[0..k.to_u64()]) }
+                },
                 _ => for _ in 0..16 {
                     let (from, scope): (Vec<u8>, Vec<u8>) = (Vec.filled(16, 0u8), Vec.filled(4, 0u8))
                     let k = mycelium_node.Wires.hear(ear, mut one, mut from, mut scope)
@@ -98,10 +109,10 @@ priv fn round(me: edge_seal.Identity, first: edge.Settings, version: u64, board:
             if p[6] == ICMP { if echo_in(p, mark) is .Some((from, id)) { let (us, straight) = (e.us, e.is_straight(from)); board.with { mut b => came_back(mut b, from, id, us, straight) }; continue } }
             if card.fd >= 0 { let _ = mycelium_node.Wires.tun_write(card.fd, p) }
         }
-        for c in std.mem.take(mut e.calls) { if ear >= 0 { let _ = mycelium_node.Wires.call(ear, CALLS, c) } }
+        for c in std.mem.take(mut e.calls) { if ear >= 0 { let _ = mycelium_node.Wires.call(ear, CALLS, c) }; if ear4 >= 0 { let _ = node_program.Udp.call4(ear4, CALLS, c) } }
         if due || fresh {
             let show = fresh || e.now - shown >= 500
-            let v: Option<View> = if show { .Some(view_of(e, s, card, ear)) } else { .None }
+            let v: Option<View> = if show { .Some(view_of(e, s, card, std.num.max(ear, ear4))) } else { .None }
             if show { shown = e.now }
             let (at, us) = (seen, e.us)
             // Not now when somebody is keeping a change: packets go first.

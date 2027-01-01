@@ -2,6 +2,15 @@
 
 **A new network of our own, made of two services: `hmycelium_edge` on every machine, and `hmycelium_supernode` on a few that pass packets on.** It does not work together with Mycelium, and runs beside `hmycelium` without touching it. It is built and tested on one machine, and not installed anywhere yet.
 
+## The two apps
+
+| App | Where | What it does | Network interface (tun) |
+|---|---|---|---|
+| `hmycelium_edge` | on every machine | has the address, seals and opens | yes, when you want one |
+| `hmycelium_supernode` | on a few that all can reach: the core | passes sealed packets on | never |
+
+Must a machine with a supernode be reached by apps too? Then run `hmycelium_edge` beside it.
+
 ## Start
 
 ```bash
@@ -48,7 +57,7 @@ sudo hmycelium_edge interface make sn0 USER ADDRESS
 |---|---|---|
 | `on` | on | |
 | `port` | 0 | 0: it takes a free one |
-| `discovery` | on | finds machines on the own network, also without internet |
+| `discovery` | on | finds machines on the own network, also without internet. It calls over IPv6 and IPv4, on UDP 9661 |
 | `interface` | none | `-` takes it away |
 | `allow_all` | on | off: only who is on the list may talk with this machine |
 
@@ -68,12 +77,17 @@ It needs its port, UDP 9660, open to all.
 
 ```bash
 hmycelium_supernode status          # how many machines and supernodes it has
+hmycelium_supernode supernodes      # how far each other one is, and over whom it is reached
 hmycelium_supernode find 600:...    # at which supernode a machine is
 hmycelium_supernode traffic         # what was passed on, and what was refused
 hmycelium_supernode set fast eth0   # the kernel passes packets on (XDP); Linux, needs root
 ```
 
 With `fast` in a container, run `hmycelium_supernode cable NAME` on the machine too, for the other end of its virtual cable. Without it Linux lets packets wait for up to a second.
+
+When two supernodes do not reach each other, or only slowly, packets go over others by themselves: see [Ways over several supernodes](14_ways.md).
+
+How fast it is over the interface, with `iperf3`: `make test-iperf`.
 
 ## Who can see what
 

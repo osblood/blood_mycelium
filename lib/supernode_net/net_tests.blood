@@ -413,3 +413,21 @@ test "much goes wrong on the way, and in the end all is right" (seed: u64) {
         n.end()
     }
 }
+
+test "a neighbour that calls over IPv6 and IPv4 keeps one way, and IPv4 alone is enough" {
+    provide { edge_seal.Crypto } {
+        let (a, b) = (edge_of(who(1, 1), sip()), edge_of(who(1, 2), sip()))
+        let (six, four) = (fast_relay.Endpoint { hi: 0xfe80000000000000, lo: 7, scope: 2 }, fast_relay.Endpoint { lo: 0xffff0a000002 })
+        a.now = 1000; a.port = 77; b.now = 1000
+        a.tick()
+        let c = a.calls[0].clone()
+        b.hear(four, c)
+        assert b.neighbours()[0].at == fast_relay.Endpoint { lo: 0xffff0a000002, port: 77 }
+        b.hear(six, c)
+        b.hear(four, c)
+        assert !b.neighbours()[0].at.is_four()
+        b.now = 1000 + CALL_EVERY + 5000
+        b.hear(four, c)
+        assert b.neighbours()[0].at.is_four() && b.neighbours().len() == 1
+    }
+}

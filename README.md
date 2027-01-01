@@ -22,11 +22,13 @@ hmycelium set interface myc0   # a network interface for all programs (root, or 
 make test                     # unit tests
 make release test-pair        # root and you, with interfaces; needs sudo
 make test-supernodes          # the new network, on this machine; needs sudo
-make simulate                 # 20 supernodes and 100 edges on a small internet, in one container; five minutes
+make simulate                 # 20 supernodes and 100 edges on a small internet, in one container; seven minutes
+make simulate-fast            # the same as root, with the relay in the kernel (XDP); needs sudo
+make test-iperf               # iperf3 (TCP, UDP) over the tun interface, over one to four supernodes, in containers; needs sudo
 make performance              # how fast it is, beside the Rust program; needs Podman
 ```
 
-It needs Blood 0.0.29 and OpenSSL 3. The interface works on Linux only.
+It needs Blood 0.0.29 and OpenSSL 3; on a Mac `brew install openssl@3`, and `make` puts it where the build finds it. The interface works on Linux only.
 
 The manual: [docs/blood_mycelium_manual](docs/blood_mycelium_manual/01_introduction.md).
 

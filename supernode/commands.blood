@@ -35,6 +35,7 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { supernode.SupernodeApi, std.sy
         "status" if n == 1 => return .Some(say_status(supernode.SupernodeApi.status_get()?)),
         "status" if n == 2 && args[1] == "--json" => command_line.say(std.json.encode(supernode.SupernodeApi.status_get()?)),
         "traffic" if n == 2 && args[1] == "--json" => command_line.say(std.json.encode(supernode.SupernodeApi.traffic_get()?)),
+        "supernodes" if n == 2 && args[1] == "--json" => command_line.say(std.json.encode(supernode.SupernodeApi.supernode_list()?)),
         "supernodes" if n == 1 => node_program.show([["${k.number}", if k.up { "answers" } else { "no answer" }, if k.told { "knows our machines" } else { "-" }, way_of(k), k.endpoint.clone(), k.area.clone()] for k in supernode.SupernodeApi.supernode_list()?]),
         "supernodes" if n == 2 => {
             let all = node_program.list_from(args[1]) catch { node_program.Wrong { why } => fail node_program.wrong(why) }

@@ -191,6 +191,8 @@ priv fn Edge.hear_call(mut e: Edge, from: fast_relay.Endpoint, body: [u8], answe
     let known = e.around.contains(who)
     if !known && e.around.len() >= NEIGHBOURS { return () }
     if e.peer_at.get_cloned(who) is .Some(i) { if e.peers[i].talks.is_empty() { e.take_keys(i, p) } }
+    // It calls over IPv6 and IPv4. Both work, so stay with one of them, and not change to and fro.
+    if at.is_four() { if e.around.get_view(who) is .Some(n) { if !n.at.is_four() && e.now - n.heard < CALL_EVERY + 5000 { return () } } }
     let _ = e.around.insert(who, Neighbour { public: p, at, heard: e.now })
     if answer { e.out.push(Out { to: at, bytes: e.call(fast_relay.CALLED) }) }
 }

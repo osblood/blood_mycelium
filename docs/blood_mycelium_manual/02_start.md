@@ -1,6 +1,6 @@
 # Quick Start
 
-**In five minutes you can install `hmycelium`, start your encrypted overlay node, inspect your IPv6 address and peers, and ping another node.** Building requires Linux, OpenSSL 3, and Blood 0.0.29.
+**In five minutes you can install `hmycelium`, start your encrypted overlay node, inspect your IPv6 address and peers, and ping another node.** Building requires Linux or macOS, OpenSSL 3 (on a Mac: `brew install openssl@3`), and Blood 0.0.29.
 
 ## Step 1: Build, install, and start the overlay
 
