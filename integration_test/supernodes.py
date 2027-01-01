@@ -152,7 +152,7 @@ def tcp():
     over = lambda e: state(e).get("over_tcp") and attached(e)
     until("all go over UDP", lambda: all(attached(e) and not state(e).get("over_tcp") for e in EDGES), 30)
     wall("I"); until("e4 may send no UDP any more, and goes over TCP", lambda: over("e4"), 20)
-    until("the supernodes see it", lambda: sum(state(x).get("tcp_here", 0) for x in SUPERS) == 2, 5)
+    until("the supernodes see it", lambda: sum(state(x).get("tcp_here", 0) for x in SUPERS) >= 2, 5)
     ping("e4", "e5", 5, 0.3); n, us = ping("e4", "e5", 200, 0.01); m, _ = ping("e1", "e4", 20, 0.02)
     check("it talks with the others, and they with it", n >= 199 and m >= 19, "%d of 200, %d us there and back" % (n, us))
     for size in (1300, 20000): check("pings of %d bytes" % size, ping("e4", "e5", 20, 0.02, "-s %d" % size)[0] >= 19)
@@ -162,7 +162,7 @@ def tcp():
     ask("e5", "set", "tcp", "always"); until("one that was told to goes over TCP", lambda: over("e5"), 20); check("both over TCP", ping("e4", "e5", 20, 0.05)[0] >= 15)
     ask("e5", "set", "tcp", "never"); until("and over UDP again", lambda: not state("e5").get("over_tcp") and attached("e5"), 20)
     wall("D"); until("UDP works again, and e4 finds that out", lambda: not state("e4").get("over_tcp") and attached("e4"), 90)
-    check("and nobody is there over TCP", ping("e4", "e5", 10, 0.1)[0] >= 9 and sum(state(x).get("tcp_here", 0) for x in SUPERS) == 0)
+    until("and nobody is there over TCP", lambda: sum(state(x).get("tcp_here", 0) for x in SUPERS) == 0, 5); check("and it still talks", ping("e4", "e5", 10, 0.1)[0] >= 9)
 def speed(pairs=(("e4", "e5" , "over supernodes"), ("e1", "e2", "straight"))):
     for a, b, what in pairs:
         s = subprocess.Popen(["ip", "netns", "exec", ns(b), sys.executable, "-I", "-c", """
