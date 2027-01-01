@@ -16,7 +16,7 @@ hmycelium_edge --logs         # what it said
 <!-- mdbooklet:avoid-break-start -->
 | What you see | What to do |
 |---|---|
-| `supernode   none` | Did you give it the list? Does `hmycelium_edge supernodes` show one that answers? If not: is UDP 9660 open at the supernode, and may this machine send UDP out? |
+| `supernode   none` | Does `hmycelium_edge supernodes` show one that answers? If not: is port 9660 open at the supernode, and does your network let UDP or TCP out to it? |
 | `no supernode has it yet` | wait some seconds after a start. Does it stay, then the supernode is not on its own list |
 | `the clock of this machine is wrong: no supernode takes it` | set the clock of this machine. An edge signs with the time, and may be at most ten minutes ahead |
 | `only root may make the interface` | let root make it: see [The interface](05_edge.md) |
@@ -34,6 +34,7 @@ hmycelium_edge --logs         # what it said
 | What you see | What to do |
 |---|---|
 | `this supernode is not on the list, so it does nothing` | add its key to the list, and give the list to all |
+| `nobody can come over TCP: port 9660 is taken` | another app has that TCP port. Edges still come over UDP |
 | `no other supernode answers` | is UDP 9660 open on both? Do both have the same list? |
 | `port 9660 is taken` | another app, or another user's supernode, has it. Take another port, and write that in the list |
 | `over others 4 as the straight way is broken` | nothing to do. It found another way: see [Ways over several supernodes](04_ways.md) |

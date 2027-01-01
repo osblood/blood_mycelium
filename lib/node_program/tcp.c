@@ -119,10 +119,10 @@ static void welcome(struct bridge *b, int64_t now) {
         b->all[b->n++] = l; __atomic_fetch_add(&b->up, 1, __ATOMIC_RELAXED);
     }
 }
-/* The app wants to send there, and there is no connection yet. What it sends until there is one is lost; it asks again. */
+/* The app wants to send there, and there is no connection yet. What it sends waits in its socket until there is one, so that its first question is not lost. */
 static void call(struct bridge *b, struct line *l, int64_t now) {
-    uint8_t x[MOST]; while (recv(l->udp, x, sizeof x, 0) >= 0) {}
-    if (l->tried && now - l->tried < AGAIN) return;
+    /* It just failed: what is old by the next try is thrown away. */
+    if (l->tried && now - l->tried < AGAIN) { uint8_t x[MOST]; while (recv(l->udp, x, sizeof x, 0) >= 0) {} return; }
     l->tried = l->heard = now;
     l->tcp = socket(AF_INET6, SOCK_STREAM, 0);
     if (l->tcp < 0) return;

@@ -15,6 +15,8 @@
 
 **So there are at most two supernodes on the way when all is well.** When a part of the internet is broken or slow there can be up to four: see [Ways over several supernodes](04_ways.md).
 
+Normally all of this goes over UDP. When a network lets no UDP out, the edge takes TCP to its supernode, with the same sealed packets in it.
+
 ## Edge or supernode
 
 | | Edge | Supernode |

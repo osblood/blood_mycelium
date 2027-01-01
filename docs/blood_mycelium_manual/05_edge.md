@@ -24,8 +24,15 @@ hmycelium_edge traffic              # what was sent, came, and was refused
 | `interface` | none | the name of the network interface, such as `sn0`. `-` takes it away |
 | `allow_all` | on | off: only who is on your list may talk with this machine |
 | `discovery` | on | find other edges on the same network. It uses UDP port 9661 |
+| `tcp` | auto | `auto`: UDP, and TCP when no supernode answers over UDP. `always` or `never` when you want it otherwise |
 | `port` | 0 | the UDP port of the edge. 0: it takes a free one |
 <!-- mdbooklet:avoid-break-end -->
+
+## When UDP does not get through
+
+Some networks, as in hotels and offices, let no UDP out. **The edge sees that after some seconds, and goes to its supernodes over TCP.** It asks now and then whether UDP works again, at least each minute at first, and goes back by itself. In `status` it says `over TCP` behind the supernode.
+
+It works as well, and is as safe: the packets are the same, sealed for the other edge. On a line that loses packets it is slower, as TCP holds up all that comes after a lost one. With a new list of supernodes an edge over TCP is silent for a moment. And a network that only lets web pages through, on ports 80 and 443, stops it too.
 
 ## Who may come in
 

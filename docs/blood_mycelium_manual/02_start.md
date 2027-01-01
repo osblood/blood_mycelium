@@ -1,10 +1,27 @@
 # Start
 
-**You need one supernode that all your machines can reach, and an edge on each machine.** With the list of supernodes they find each other.
+**Put an edge on each machine. It knows our supernodes, so it works at once.** You only need supernodes of your own when you want a network of your own.
 
 It runs on Linux. To build it you need Blood 0.0.29 and OpenSSL 3.
 
-## 1. The supernode
+## With our supernodes
+
+On each machine that has to be in the network:
+
+```bash
+cd ~/hero/code/blood_mycelium
+make edge-run                        # builds, installs and starts it
+hmycelium_edge set interface sn0     # as root. Not root? See below
+hmycelium_edge status
+```
+
+That is all. `status` shows the address of this machine, and the supernode it uses. Go on with [Use it](#use-it).
+
+When your network lets no UDP out, the edge goes over TCP by itself, within about eight seconds. `status` then says `over TCP`.
+
+## With supernodes of your own
+
+### 1. The supernode
 
 On a machine with a public address, such as a server that you rent:
 
@@ -14,9 +31,9 @@ make supernode-run              # builds, installs and starts it
 hmycelium_supernode status      # shows its key
 ```
 
-Open UDP port 9660 to everybody in the firewall of that machine.
+Open port 9660 to everybody in the firewall of that machine, for UDP and for TCP.
 
-## 2. The list
+### 2. The list
 
 Make a file with one line for each supernode: a number, its key, where it is, and a word for the area. Call it `supernodes.txt`.
 
@@ -33,7 +50,7 @@ hmycelium_supernode supernodes supernodes.txt
 
 **The list says whom to trust.** So bring it to your other machines in a way that you trust, such as `scp`.
 
-## 3. The edges
+### 3. The edges
 
 On each machine that has to be in the network:
 
@@ -63,7 +80,7 @@ Only root may make an interface. How to do it for an edge that runs as you: [The
 | `ready` | with how many supernodes it has a link. Two is best: the second one stands ready |
 | `neighbours` | how many other edges are on the same network |
 
-## 4. Use it
+## Use it
 
 ```bash
 hmycelium_edge ping 600:c3d4:...     # the network itself, without the interface
@@ -77,4 +94,4 @@ Everybody in the network can now try to reach this machine. Decide who may: see 
 
 ## Another machine later
 
-Only step 3. The supernodes need no change for a new edge.
+The same again. The supernodes need no change for a new edge.

@@ -6,12 +6,12 @@ test "UDP first, TCP when nobody answers, and back when UDP works again" {
     // It works over TCP, and looks after 5 seconds, then after 10.
     assert !w.next(.Auto, true, false, 3100) && !w.looks(7900) && w.looks(8000) && !w.looks(17900) && w.looks(18000)
     assert w.next(.Auto, true, true, 18100) && !w.tcp
-    // UDP does not last: back to TCP, and the next look is much later.
+    // UDP does not last: back to TCP, and the next look is a minute later, and then two.
     assert !w.next(.Auto, false, false, 21000) && w.next(.Auto, false, false, 21100) && w.tcp
-    assert !w.looks(21100 + LOOK_MOST) && w.looks(21100 + 2 * LOOK_MOST)
+    assert !w.looks(21099 + LOOK_MOST) && w.looks(21100 + LOOK_MOST) && !w.looks(21099 + 3 * LOOK_MOST) && w.looks(21100 + 3 * LOOK_MOST)
     // UDP stays good: all is forgotten.
-    assert w.next(.Auto, true, true, 200000) && !w.next(.Auto, true, false, 200000 + LOOK_MOST)
-    assert w.next(.Auto, false, false, 300000) && w.looks(300000 + LOOK_FIRST)
+    assert w.next(.Auto, true, true, 300000) && !w.next(.Auto, true, false, 300000 + HOLDS)
+    assert w.next(.Auto, false, false, 320000) && w.looks(320000 + LOOK_FIRST)
 }
 test "neither works: one after the other" {
     let w = Way {}

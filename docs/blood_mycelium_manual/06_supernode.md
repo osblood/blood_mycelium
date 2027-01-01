@@ -1,6 +1,6 @@
 # A supernode
 
-**A supernode passes packets on for others, and can read none of them.** It needs a machine that everybody can reach, with UDP port 9660 open.
+**A supernode passes packets on for others, and can read none of them.** It needs a machine that everybody can reach, with port 9660 open, for UDP and for TCP. Edges come over TCP when their network lets no UDP out; supernodes only use UDP between each other.
 
 ```bash
 make supernode-run                  # build, install, start
@@ -43,7 +43,7 @@ It counts at once, and no link that stays in the list is broken. A supernode tha
 | Setting | At first | What it does |
 |---|---|---|
 | `on` | on | off: it passes nothing on |
-| `port` | 9660 | the UDP port. It has to be the one in the list |
+| `port` | 9660 | the port, for UDP and TCP. It has to be the one in the list |
 | `fast` | none | the network cards on which the kernel of Linux passes packets on. `-` is none |
 
 Two supernodes on one machine need two ports, such as 9660 and 9662. Not 9661: edges use that one to find each other.

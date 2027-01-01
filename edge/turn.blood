@@ -18,7 +18,9 @@ priv const TRY_FOR: i64 = 3000
 /// Over TCP it asks whether UDP works by now: soon at first, then each time after twice as long, up to `most`.
 priv const LOOK_FIRST: i64 = 5000
 priv const LOOK_MOST: i64 = 60000
-/// UDP answered and did not last: then `most` doubles too, up to an hour.
+/// UDP that held for so long is good again.
+priv const HOLDS: i64 = 10000
+/// UDP answered and did not last: then it waits `most` at once, and that doubles each time, up to an hour.
 priv const LOOK_SELDOM: i64 = 3600000
 @derive(std.Copy) pub struct Way { pub tcp: bool = false, good: i64 = 0, since: i64 = 0, looked: i64 = 0, every: i64 = LOOK_FIRST, most: i64 = LOOK_MOST, came_back: bool = false }
 /// Whether it is another way from now on. `answered`: a supernode said something over UDP, while TCP is used.
@@ -31,10 +33,10 @@ pub fn Way.next(mut w: Way, use: edge.TcpUse, attached: bool, answered: bool, no
         .Auto => {
             if w.tcp && attached && answered { w.tcp = false; w.came_back = true }
             else if now - w.good >= TRY_FOR {
-                if w.came_back && !w.tcp { w.most = std.num.min(w.most * 2, LOOK_SELDOM); w.every = w.most } else { w.every = LOOK_FIRST }
+                if w.came_back && !w.tcp { w.every = w.most; w.most = std.num.min(w.most * 2, LOOK_SELDOM) } else { w.every = LOOK_FIRST }
                 w.came_back = false
                 w.tcp = !w.tcp
-            } else if !w.tcp && attached && now - w.since >= LOOK_MOST { w.most = LOOK_MOST; w.came_back = false }
+            } else if !w.tcp && attached && now - w.since >= HOLDS { w.most = LOOK_MOST; w.came_back = false }
         },
     }
     if w.tcp != was { w.good = now; w.since = now; w.looked = now }
@@ -179,7 +181,7 @@ priv fn round(me: edge_seal.Identity, first: edge.Settings, version: u64, board:
         for c in std.mem.take(mut e.calls) { if ear >= 0 { let _ = mycelium_node.Wires.call(ear, CALLS, c) }; if ear4 >= 0 { let _ = node_program.Udp.call4(ear4, CALLS, c) } }
         if due || fresh {
             let show = fresh || e.now - shown >= 500
-            let v: Option<View> = if show { .Some(view_of(e, s, card, std.num.max(ear, ear4), way.tcp)) } else { .None }
+            let v: Option<View> = if show { .Some(view_of(e, s, card, std.num.max(ear, ear4), bridge > 0)) } else { .None }
             if show { shown = e.now }
             let (at, us) = (seen, e.us)
             // Not now when somebody is keeping a change: packets go first.
