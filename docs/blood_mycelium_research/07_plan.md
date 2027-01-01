@@ -8,7 +8,7 @@
 | 2. Finding each other on a local network | made; three edges do, also without internet |
 | 3. Table, signed rows, who tells whom | made; tested with 4,000 links, and a million homes in the kernel |
 | 4. Relay in the kernel (XDP), and the same in the app | made; both decide the same |
-| 5. The two apps, as Hero services with methods and a command line | made, not installed anywhere. See [What is built](08_built.md) |
+| 5. The two apps, as Hero services with methods and a command line | made, and installed on one machine. See [What is built](08_built.md) |
 | A simulator: 20 supernodes, 100 edges, five regions, NAT | made: [Simulated](09_simulated.md) |
 | Ways over three and four supernodes, when the straight one is broken or slow | made: [What is built](08_built.md) |
 | iperf3 over the interface, in containers | made: [iperf3](10_iperf.md) |

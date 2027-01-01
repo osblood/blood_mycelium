@@ -1,6 +1,6 @@
 # The network of supernodes
 
-**A new network of our own, made of two services: `hmycelium_edge` on every machine, and `hmycelium_supernode` on a few that pass packets on.** It does not work together with Mycelium, and runs beside `hmycelium` without touching it. It is built and tested on one machine, and not installed anywhere yet.
+**A new network of our own, made of two services: `hmycelium_edge` on every machine, and `hmycelium_supernode` on a few that pass packets on.** It does not work together with Mycelium, and runs beside `hmycelium` without touching it. Since 1 January 2027 it is installed on our first machine, for two users: two supernodes and two edges. Between real machines it was not tried yet.
 
 ## The two apps
 
@@ -19,6 +19,13 @@ make edge-run           # on every other machine
 ```
 
 Each makes a key the first time, in `~/hero/var/mycelium_edge/secret.key` or `~/hero/var/mycelium_supernode/secret.key`. The address in `600::/7` belongs to that key. Lose the key, and the address is gone.
+
+### Two users on one machine
+
+Each user can have both apps, with keys and addresses of their own. Two things differ for the second user:
+
+- **The supernode needs another port:** `hmycelium_supernode set port 9662`. Not 9661, which edges use to find each other. The list has one line for each supernode, with the same IP address and its own port.
+- **Only one edge gets a network interface.** Two would both claim the route to `600::/7`. The other edge can send a ping with `hmycelium_edge ping`, but does not answer one: nothing stands behind it.
 
 ## The list of supernodes
 

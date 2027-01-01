@@ -1,6 +1,6 @@
 # What is built
 
-**Two services, `hmycelium_edge` and `hmycelium_supernode`. They work together on one machine, each in a network of its own. They are not installed anywhere yet, and the old `hmycelium` is not touched.**
+**Two services, `hmycelium_edge` and `hmycelium_supernode`. They work together on one machine, each in a network of its own. Since 1 January 2027 they are installed on one machine, for two users, and the old `hmycelium` is not touched.**
 
 | Library | What it does |
 |---|---|
