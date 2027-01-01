@@ -83,6 +83,10 @@ priv fn Net.run(mut n: Net, ms: i64) needs { edge_seal.Crypto } {
         }
     }
 }
+// For the tests in other files.
+priv fn run_net(mut n: Net, ms: i64) needs { edge_seal.Crypto } { n.run(ms) }
+priv fn send_now(mut n: Net, a: u64, b: u64, bytes: Vec<u8>, waits: bool) -> bool needs { edge_seal.Crypto } { n.clock(); let went = n.edges[a].send_app(n.edges[b].address(), bytes, waits); n.out_edge(a); went }
+priv fn has_all(n: Net) -> bool { n.all_attached() }
 priv fn ip(from: edge_seal.Address, to: edge_seal.Address, text: str) -> Vec<u8> {
     let b = std.bytes.Bytes.new()
     b.push_u32_be(0x60000000)
@@ -193,8 +197,9 @@ test "a supernode stops, and its edges go on with another within three seconds" 
         n.run(200)
         assert n.got(1) == ["before"]
         n.super_on[0] = false
-        let first: i64 = -1
-        for i in 0..50 { n.say(0, 1, "$i"); n.say(1, 0, "$i"); n.run(100); if first < 0 && !n.got(1).is_empty() && !n.edges[0].up.is_empty() { first = n.now - 4200 + 1000 } }
+        // From the moment it stops, whenever it said something last.
+        let (first, stopped): (i64, i64) = (-1, n.now)
+        for i in 0..50 { n.say(0, 1, "$i"); n.say(1, 0, "$i"); n.run(100); if first < 0 && !n.got(1).is_empty() && !n.edges[0].up.is_empty() { first = n.now - stopped } }
         assert first > 0 && first <= 3000
         n.run(1000)
         assert n.all_attached() && n.all_agree() && n.edges[0].links[0].number == 1

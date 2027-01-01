@@ -13,7 +13,7 @@ priv const HOLDS: i64 = 10000
 /// UDP answered and did not last: then it waits `most` at once, and that doubles each time, up to an hour.
 priv const LOOK_SELDOM: i64 = 3600000
 @derive(std.Copy) pub struct Way { pub tcp: bool = false, good: i64 = 0, since: i64 = 0, looked: i64 = 0, every: i64 = LOOK_FIRST, most: i64 = LOOK_MOST, came_back: bool = false }
-/// Whether it is another way from now on. `answered`: a supernode said something over UDP, while TCP is used.
+/// Whether it is another way from now on. `attached`: supernodes are heard over the way that it is now. `answered`: a supernode said something over UDP, while TCP is used.
 pub fn Way.next(mut w: Way, use: TcpUse, attached: bool, answered: bool, now: i64) -> bool {
     let was = w.tcp
     if attached { w.good = now }

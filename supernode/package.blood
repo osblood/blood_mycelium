@@ -9,7 +9,6 @@ Package {
         Dep { name: "fast_relay", source: .Path { path: "../lib/fast_relay" }, allow_ffi: true },
         Dep { name: "supernode_net", source: .Path { path: "../lib/supernode_net" }, allow_ffi: true },
         Dep { name: "node_program", source: .Path { path: "../lib/node_program" }, caps: [.Fs, .Net], allow_ffi: true },
-        Dep { name: "mycelium_node", source: .Path { path: "../lib/mycelium_node" }, caps: [.Net, .Clock], allow_ffi: true },
         Dep { name: "rpcbin" },
         Dep { name: "command_line" },
     ]

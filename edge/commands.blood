@@ -71,12 +71,12 @@ priv fn say_allowed(s: edge.Settings) needs { std.sys.Stdio } {
     for a in s.allowed { command_line.say("  $a") }
 }
 /// `interface make NAME USER ADDRESS` and `interface remove NAME`: for root, so that the edge of a user needs no rights.
-priv fn interface(name: str, args: Vec<str>) -> u8 needs { mycelium_node.Wires, std.sys.Stdio } {
+priv fn interface(name: str, args: Vec<str>) -> u8 needs { node_program.Udp, std.sys.Stdio } {
     let n = args.len()
     let bad: str = ""
-    if n == 3 && args[1] == "remove" { bad = mycelium_node.drop_interface(args[2]) } else if n == 5 && args[1] == "make" {
+    if n == 3 && args[1] == "remove" { bad = node_program.drop_interface(args[2]) } else if n == 5 && args[1] == "make" {
         if args[2].is_empty() || !node_program.is_interface(args[2]) { bad = "`${args[2]}` cannot be the name of an interface" }
-        else if node_program.address_in(args[4]) is .Some(a) { bad = mycelium_node.keep_interface(args[2], args[3], mycelium_node.Address { hi: a.hi, lo: a.lo }, .Some(mycelium_node.Subnet { hi: NET.hi, lo: 0, bits: 7 })) }
+        else if node_program.address_in(args[4]) is .Some(a) { bad = node_program.keep_interface(args[2], args[3], a, NET, 7, MTU) }
         else { bad = "`${args[4]}` is not the address of an edge: see `status`" }
     } else { return command_line.wrong_command(name) }
     if bad.is_empty() { 0 } else { std.sys.Stdio.eprintln(bad); 1 }

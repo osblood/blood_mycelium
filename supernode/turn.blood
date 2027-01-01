@@ -5,7 +5,7 @@ namespace hmycelium_supernode
 priv const LEAVE_FOR: i64 = 1000
 
 /// Runs until the task is cancelled. Each change that needs another socket, or another number, ends one round of it.
-priv fn turn(me: edge_seal.Identity, board: std.sync.Mutex<Board>) needs { edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Clock } {
+priv fn turn(me: edge_seal.Identity, board: std.sync.Mutex<Board>) needs { edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, std.sys.Clock } {
     while !std.tasks.scope_cancelled() {
         let (s, v) = board.with { mut b => (b.settings.clone(), b.version) }
         let trouble: str = ""
@@ -40,16 +40,16 @@ priv fn kernel_says(e: i64) -> str { match e { -1 | -13 => "only root may do thi
 priv fn is_live(a: supernode.Settings, b: supernode.Settings) -> bool { a.on == b.on && a.port == b.port && a.fast == b.fast }
 
 /// The supernode, until the task is cancelled or other settings need another one. What is wrong when it could not begin.
-priv fn round(me: edge_seal.Identity, number: u32, first: supernode.Settings, version: u64, board: std.sync.Mutex<Board>) -> str needs { edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires } {
+priv fn round(me: edge_seal.Identity, number: u32, first: supernode.Settings, version: u64, board: std.sync.Mutex<Board>) -> str needs { edge_seal.Crypto, fast_relay.Kernel, node_program.Udp } {
     let fd = node_program.Udp.open(first.port.to_i32())
     if fd < 0 { return if fd == -98 { "port ${first.port} is taken" } else { "port ${first.port} cannot be used: error ${-fd}" } }
-    defer mycelium_node.Wires.shut(fd)
+    defer node_program.Udp.shut(fd)
     // Without TCP it still does its work, and says so.
     let tcp = node_program.Udp.tcp_open(first.port.to_i32())
     defer node_program.Udp.tcp_close(tcp)
-    let poll = mycelium_node.Wires.poll_new()
-    defer mycelium_node.Wires.shut(poll)
-    let _ = mycelium_node.Wires.watch(poll, fd, 1, 0)
+    let poll = node_program.Udp.poll_new()
+    defer node_program.Udp.shut(poll)
+    let _ = node_program.Udp.watch(poll, fd, 1, 0)
     let fast = fast_on(first.fast, number, first.port)
     // Closed, the kernel takes its part away by itself.
     defer { if fast.h > 0 { fast_relay.kernel_close(fast.h) } }
@@ -67,7 +67,7 @@ priv fn round(me: edge_seal.Identity, number: u32, first: supernode.Settings, ve
             left = x.now
         }
         if fresh { let list: Option<Vec<supernode_net.Known>> = try plan(s); x.set_known(list ?? []) }
-        let _ = mycelium_node.Wires.wait(poll, mut tokens, std.num.clamp(100 - (node_program.Udp.us() / 1000 - ticked), 0, 100).to_i32())
+        let _ = node_program.Udp.wait(poll, mut tokens, std.num.clamp(100 - (node_program.Udp.us() / 1000 - ticked), 0, 100).to_i32())
         x.now = node_program.Udp.us() / 1000
         x.wall = node_program.Udp.wall()
         // Some rounds, so that what is due does not wait for ever when much comes.

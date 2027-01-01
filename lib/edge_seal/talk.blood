@@ -17,6 +17,10 @@ priv const DATA_HEAD: u64 = 16
 pub const AGAIN_AFTER: i64 = 120000
 pub const KEYS_FOR: i64 = 180000
 priv const TRY_EVERY: i64 = 1000
+/// The same first message goes again: soon at first, as on a bad line more than half of them get no answer, and then each second. Only after so long a new
+/// one is made. Else an answer that takes longer than the time between two tries would never fit.
+priv const SAME_FOR: i64 = 5000
+priv fn try_after(tries: u64) -> i64 { if tries <= 7 { 300 } else { TRY_EVERY } }
 priv const TRIES: u64 = 20
 /// So many packets wait for the keys.
 priv const WAITING: u64 = 32
@@ -29,7 +33,7 @@ pub enum Use { Edges, Link }
 /// before he opened the message, for it does not stand in the open. His keys are in it, and they are his address.
 priv fn prologue(u: Use, from: Address, to: Address) -> Vec<u8> {
     let b = std.bytes.Bytes.with_capacity(64)
-    b.push_str(match u { .Edges => "hmycelium 2027 edges", .Link => "hmycelium 2027 link" })
+    b.push_str(match u { .Edges => "mycelium $VERSION edges", .Link => "hmycelium 2027 link" })
     match u { .Edges => from.put(mut b), .Link => () }
     to.put(mut b)
     std.bytes.Bytes.into_vec(move b)
@@ -61,7 +65,9 @@ pub struct Talk {
     pub them: Public, priv use_: Use, priv me: Address,
     /// The keys in use, those before, and new ones that the other has not used yet. Each is one or none: in a list they can be changed where they are.
     priv now_: Vec<Session> = [], priv before: Vec<Session> = [], priv next: Vec<Session> = [],
-    priv started: Option<Started> = .None, priv tries: u64 = 0, priv stamp: u64 = 0, priv stamp_in: u64 = 0, priv tried: i64 = 0,
+    priv started: Option<Started> = .None, priv tries: u64 = 0,
+    /// What was said to the first message with the stamp `stamp_in`, as long as its keys are not used yet: it may have got lost.
+    priv answered: Vec<u8> = [], priv stamp: u64 = 0, priv stamp_in: u64 = 0, priv tried: i64 = 0,
     priv waiting: Vec<Vec<u8>> = [],
     /// A number for the other one, in the handshake and under its seal; and the one that we got so. A supernode tells an edge its place.
     pub tell: u32 = 0, pub told: u32 = 0,
@@ -111,7 +117,8 @@ pub fn Talk.is_trying(t: Talk) -> bool { t.started is .Some(_) }
 
 /// Begins a handshake, or begins it again. Nothing when it is too soon.
 pub fn Talk.begin(mut t: Talk, me: Identity, wall: i64, now: i64) -> Option<Vec<u8>> needs { Crypto } {
-    if t.tried != 0 && now - t.tried < TRY_EVERY { return .None }
+    if t.tried != 0 && now - t.tried < if t.started is .Some(_) { try_after(t.tries) } else { TRY_EVERY } { return .None }
+    if t.started is .Some(s) && now - s.since < SAME_FOR { t.tried = now; t.tries += 1; return .Some(s.message.clone()) }
     let .Some(fresh) = random(KEY) else { return .None }
     let ours = fresh_number(t)
     let text = std.bytes.Bytes.with_capacity(FIRST_TEXT)
@@ -221,7 +228,9 @@ priv fn Talk.hear_begin(mut t: Talk, me: Identity, m: [u8], now: i64) -> Heard n
     // Both began at once: that of the lower address counts, and the lower one goes on until it is answered.
     if t.started is .Some(_) { if t.me.is_below(t.them.address) { return .No } }
     let .Some((p, stamp, theirs, came)) = opened(me, t.use_, .Some(t.them.address), m) else { return .No }
-    if p.address != t.them.address || stamp <= t.stamp_in { return .No }
+    if p.address != t.them.address { return .No }
+    if stamp == t.stamp_in && !t.next.is_empty() && !t.answered.is_empty() { return .Yes { send: [t.answered.clone()] } }
+    if stamp <= t.stamp_in { return .No }
     let .Some(fresh) = random(KEY) else { return .No }
     let ours = fresh_number(t)
     let number = std.bytes.Bytes.with_capacity(8)
@@ -240,7 +249,8 @@ priv fn Talk.hear_begin(mut t: Talk, me: Identity, m: [u8], now: i64) -> Heard n
     out.push_u32_be(SECOND.to_u32() << 24)
     out.push_u32_be(theirs)
     out.push_bytes(body)
-    .Yes { send: [std.bytes.Bytes.into_vec(move out)] }
+    t.answered = std.bytes.Bytes.into_vec(move out)
+    .Yes { send: [t.answered.clone()] }
 }
 priv fn Talk.hear_answer(mut t: Talk, me: Identity, back: [u8], m: [u8], now: i64) -> Heard needs { Crypto } {
     let .Some(b) = t.started else { return .No }

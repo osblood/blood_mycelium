@@ -1,5 +1,5 @@
 /// What stands in the open before the sealed bytes, 48 bytes: the kernel has to read it.
-///   0 magic, 1 kind, 2 hops, 3 zero, 4 who sends it, 8 to, 24 from, 40 tag
+///   0 magic, 1 kind, 2 hops, 3 the version, 4 who sends it, 8 to, 24 from, 40 tag
 /// A packet that goes over a supernode is covered: who listens sees neither the addresses nor the number of the keys, which would show what
 /// belongs together. The tag is a sum over the head and the first 32 sealed bytes, and the cover is made of the tag and the key:
 ///   tag = SipHash-2-4(key, 0..40 and 48..80)    cover = SipHash-2-4-128(key, tag and 0, 1, 2), over 8..40 and 48..64
@@ -9,6 +9,7 @@ namespace fast_relay
 
 pub const HEAD: u64 = 48
 pub const MAGIC: u8 = 0xb7
+pub const VERSION: u8 = edge_seal.VERSION
 /// What a covered packet has at least.
 pub const COVERED: u64 = 80
 /// Numbers below this are supernodes, and those from here on the places of edges. An edge that has none yet says EDGE.
@@ -45,10 +46,10 @@ pub fn tag_key_at(b: [u8], at: u64) -> TagKey { TagKey { a: std.bytes.load_u64_l
 pub fn TagKey.put(k: TagKey, mut out: std.bytes.Bytes) { out.push_u64_le(k.a); out.push_u64_le(k.b) }
 pub fn TagKey.is_set(k: TagKey) -> bool { k.a != 0 || k.b != 0 }
 
-@derive(std.Copy) pub struct Head { pub kind: u8, pub hops: u8 = HOPS, pub from: u32 = EDGE, pub dst: edge_seal.Address, pub src: edge_seal.Address }
+@derive(std.Copy) pub struct Head { pub kind: u8, pub hops: u8 = HOPS, pub from: u32 = EDGE, pub dst: edge_seal.Address, pub src: edge_seal.Address, pub version: u8 = VERSION }
 pub fn head_at(b: [u8]) -> Option<Head> {
     if b.len < HEAD || b[0] != MAGIC { return .None }
-    .Some(Head { kind: b[1], hops: b[2], from: std.bytes.load_u32_be(b, 4), dst: edge_seal.address_at(b, 8), src: edge_seal.address_at(b, 24) })
+    .Some(Head { kind: b[1], hops: b[2], from: std.bytes.load_u32_be(b, 4), dst: edge_seal.address_at(b, 8), src: edge_seal.address_at(b, 24), version: b[3] })
 }
 /// It says: this was sent by the one with whom we have the key. It says nothing of what is sealed.
 priv fn tag_of(k: TagKey, m: [u8]) -> u64 {
@@ -116,7 +117,7 @@ pub fn packet(h: Head, key: TagKey, body: [u8]) -> Vec<u8> {
     b.push_byte(MAGIC)
     b.push_byte(h.kind)
     b.push_byte(h.hops)
-    b.push_byte(0)
+    b.push_byte(h.version)
     b.push_u32_be(h.from)
     h.dst.put(mut b)
     h.src.put(mut b)

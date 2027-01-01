@@ -1,0 +1,299 @@
+/// The edge of a program, with its socket, its messages and what waits to be read. One state; who has it may do anything with it, and nothing here waits.
+namespace mycelium
+
+/// How the edge goes on. `discovery`: it calls on the own network, and goes straight to who is there; without it everything goes over supernodes.
+pub struct Settings {
+    /// 0: any that is free.
+    pub port: u16 = 0,
+    pub supernodes: Vec<supernode_net.Known> = [], pub tcp: node_program.TcpUse = .Auto, pub discovery: bool = true,
+    /// Messages on these are kept from the beginning, also while nobody reads them.
+    pub topics: Vec<str> = [],
+}
+/// The supernodes that every new edge knows.
+pub fn our_supernodes() -> Vec<supernode_net.Known> { node_program.built_in() }
+
+/// Calls on the own network go to this port: the same as of the service of the edge, so they hear each other.
+priv const CALLS: i32 = 9661
+priv const UDP: u64 = 1
+priv const EAR: u64 = 2
+priv const EAR4: u64 = 3
+/// How many packets of one kind wait to be read. Then the oldest goes: it is the one that matters least.
+priv const RAW_KEPT: u64 = 4000
+pub const BELLS: u64 = 512
+/// A bell that is a socket has this and its number.
+pub const SOCKET_BELL: u64 = 1000000
+
+pub struct State {
+    pub on: bool = false, pub settings: Settings = Settings {}, pub trouble: str = "",
+    /// One, when there is a key. And one while it is on.
+    priv me: Vec<edge_seal.Identity> = [], priv seed: Vec<u8> = [], priv e: Vec<supernode_net.Edge> = [],
+    priv sip: std.crypto.SipKey, priv c: Letters,
+    priv fd: i32 = -1, pub poll: i32 = -1, priv ear: i32 = -1, priv ear4: i32 = -1, priv bridge: i64 = 0,
+    priv way: node_program.Way = node_program.Way {}, priv ticked: i64 = 0, priv swept: i64 = 0,
+    priv room: Vec<u8> = [], priv one: Vec<u8> = [],
+    priv raw: Map<u8, Vec<supernode_net.AppPacket>> = Map.new(), pub raw_lost: u64 = 0,
+    priv free: Vec<u64> = [], priv asked: Map<u64, edge_seal.Address> = Map.new(), priv sitting: Map<str, Vec<u64>> = Map.new(),
+}
+pub fn new_state(sip: std.crypto.SipKey, now: i64) -> State { State { sip, c: new_letters(sip, now), free: [BELLS - 1 - i for i in 0..BELLS] } }
+
+/// Takes this secret of 32 bytes. False: it is none. An edge that is on goes off first.
+pub fn become(mut a: State, seed: Vec<u8>) -> bool needs { edge_seal.Crypto, node_program.Udp } {
+    let .Some(me) = edge_seal.identity_of(seed) else { return false }
+    turn_off(mut a)
+    a.me = [me]
+    a.seed = seed.clone()
+    true
+}
+priv fn clock(mut a: State) needs { node_program.Udp } { let us = node_program.Udp.us(); if !a.e.is_empty() { a.e[0].us = us; a.e[0].now = us / 1000; a.e[0].wall = node_program.Udp.wall() } }
+priv fn flush(mut a: State) needs { node_program.Udp } { if !a.e.is_empty() && a.fd >= 0 { node_program.send_all(a.fd, std.mem.take(mut a.e[0].out)) } }
+
+/// What is wrong is in `trouble`.
+pub fn turn_on(mut a: State, s: Settings) needs { edge_seal.Crypto, node_program.Udp } {
+    turn_off(mut a)
+    a.settings = s.clone()
+    a.trouble = ""
+    if a.me.is_empty() { a.trouble = "it has no key"; return () }
+    a.fd = node_program.Udp.open(s.port.to_i32())
+    if a.fd < 0 { a.trouble = if a.fd == -98 || a.fd == -48 { "port ${s.port} is taken" } else { "port ${s.port} cannot be used: error ${-a.fd}" }; a.fd = -1; return () }
+    a.poll = node_program.Udp.poll_new()
+    let _ = node_program.Udp.watch(a.poll, a.fd, UDP, 0)
+    if s.discovery {
+        a.ear = node_program.Udp.ear(CALLS)
+        a.ear4 = node_program.Udp.ear4(CALLS)
+        if a.ear >= 0 { let _ = node_program.Udp.watch(a.poll, a.ear, EAR, 0) }
+        if a.ear4 >= 0 { let _ = node_program.Udp.watch(a.poll, a.ear4, EAR4, 0) }
+    }
+    let e = supernode_net.edge_of(a.me[0], a.sip)
+    e.discovery = s.discovery
+    e.port = node_program.Udp.port(a.fd).to_u16()
+    a.e = [move e]
+    a.room = Vec.filled(node_program.ROOM, 0u8)
+    a.one = Vec.filled(2048, 0u8)
+    clock(mut a)
+    a.way = node_program.way_from(s.tcp, a.e[0].now)
+    a.on = true
+    go_there(mut a)
+    a.c.always = s.topics.clone()
+    for t in s.topics { let _ = a.c.topics.insert(t.clone(), a.e[0].us) }
+    a.c.count.since = a.e[0].wall / 1000000000
+    a.ticked = 0
+}
+/// Tells the edge where the supernodes are: as they are known, or each at the end of a TCP connection of ours.
+priv fn go_there(mut a: State) needs { edge_seal.Crypto, node_program.Udp } {
+    node_program.Udp.tcp_close(a.bridge)
+    a.bridge = 0
+    if a.way.tcp { let (h, over) = node_program.over_tcp(a.settings.supernodes, a.e[0].port); a.bridge = h; a.e[0].set_known(over) } else { a.e[0].set_known(a.settings.supernodes) }
+    a.e[0].answered_there = false
+}
+pub fn turn_off(mut a: State) needs { edge_seal.Crypto, node_program.Udp } {
+    // So that the supernode knows it at once.
+    if !a.e.is_empty() { clock(mut a); a.e[0].close(); flush(mut a) }
+    a.e.clear()
+    node_program.Udp.tcp_close(a.bridge)
+    a.bridge = 0
+    for fd in [a.fd, a.ear, a.ear4, a.poll] { if fd >= 0 { node_program.Udp.shut(fd) } }
+    a.fd = -1
+    a.ear = -1
+    a.ear4 = -1
+    a.poll = -1
+    a.on = false
+    // Who waits for an answer gets none any more.
+    a.c.waits.for_each() { _, w => a.c.rings.push(w.0) }
+    let was = std.mem.replace(mut a.c, new_letters(a.sip, 0))
+    a.c.rings = was.rings.clone()
+    a.c.answers = was.answers.clone()
+    a.c.count = was.count.clone()
+    a.raw.clear()
+}
+
+priv fn hear_calls(mut a: State) needs { edge_seal.Crypto, node_program.Udp } {
+    for _ in 0..16 {
+        if a.ear < 0 { break }
+        let (from, scope): (Vec<u8>, Vec<u8>) = (Vec.filled(16, 0u8), Vec.filled(4, 0u8))
+        let k = node_program.Udp.hear(a.ear, mut a.one, mut from, mut scope)
+        if k < 0 { break }
+        if k > 0 { a.e[0].hear(fast_relay.Endpoint { hi: std.bytes.load_u64_be(from, 0), lo: std.bytes.load_u64_be(from, 8), scope: std.bytes.load_u32_be(scope, 0) }, a.one[0..k.to_u64()]) }
+    }
+}
+priv fn hear_calls4(mut a: State) needs { edge_seal.Crypto, node_program.Udp } {
+    for _ in 0..16 {
+        if a.ear4 < 0 { break }
+        let from: Vec<u8> = Vec.filled(16, 0u8)
+        let k = node_program.Udp.hear4(a.ear4, mut a.one, mut from)
+        if k < 0 { break }
+        if k > 0 { a.e[0].hear(fast_relay.Endpoint { hi: std.bytes.load_u64_be(from, 0), lo: std.bytes.load_u64_be(from, 8) }, a.one[0..k.to_u64()]) }
+    }
+}
+/// What came is a part of a message, or a packet that the program reads itself.
+priv fn sort_out(mut a: State) needs { edge_seal.Crypto } {
+    a.e[0].up.clear()
+    let now = a.e[0].us
+    for p in std.mem.take(mut a.e[0].up_app) {
+        if p.bytes[0] == LETTER { on_letter(mut a.e[0], mut a.c, p.from, p.bytes, now); continue }
+        let all = a.raw.remove(p.bytes[0]) ?? []
+        if all.len() >= RAW_KEPT { if all.try_remove(0) is .Some(_) { a.raw_lost += 1 } }
+        let kind = p.bytes[0]
+        all.push(p.clone())
+        let _ = a.raw.insert(kind, move all)
+    }
+}
+/// Does what came at the sockets with these numbers, and what is due. Gives after how many ms it wants to be called again, when nothing comes.
+pub fn turn(mut a: State, events: [u64]) -> i64 needs { edge_seal.Crypto, node_program.Udp } {
+    if !a.on { return 100 }
+    clock(mut a)
+    a.c.count.wall = a.e[0].wall / 1000000000
+    for x in events {
+        match x {
+            UDP => { let k = node_program.Udp.recv(a.fd, mut a.room); if k > 0 { let room = std.mem.take(mut a.room); a.e[0].hear_many(mut room, k.to_u64()); a.room = move room } },
+            EAR => hear_calls(mut a),
+            _ => hear_calls4(mut a),
+        }
+    }
+    sort_out(mut a)
+    let now = a.e[0].now
+    if now - a.ticked >= 100 {
+        a.ticked = now
+        a.e[0].tick()
+        if !a.settings.supernodes.is_empty() {
+            let other = a.way.next(a.settings.tcp, a.e[0].hears(), a.e[0].answered_there, now)
+            if other { go_there(mut a) } else if a.settings.tcp == .Auto && a.way.looks(now) { a.e[0].try_there([k.at for k in a.settings.supernodes.slice(0, std.num.min(a.settings.supernodes.len(), 64))]) }
+        }
+        for c in std.mem.take(mut a.e[0].calls) { if a.ear >= 0 { let _ = node_program.Udp.call(a.ear, CALLS, c) }; if a.ear4 >= 0 { let _ = node_program.Udp.call4(a.ear4, CALLS, c) } }
+        if now - a.swept >= 1000 { a.swept = now; letters_sweep(mut a.c, a.e[0].us) }
+    }
+    letters_tick(mut a.e[0], mut a.c, a.e[0].us)
+    flush(mut a)
+    let wait = 100 - (now - a.ticked)
+    if a.c.next_due != 0 { wait = std.num.min(wait, (a.c.next_due - a.e[0].us) / 1000) }
+    std.num.clamp(wait, 1, 100)
+}
+/// The bells to ring: of answers that came, and one of those who wait on a topic for each message.
+pub fn rings(mut a: State) -> Vec<u64> {
+    let out = std.mem.take(mut a.c.rings)
+    if a.c.came.is_empty() { return out }
+    for t in std.mem.take(mut a.c.came) { let _ = a.sitting.modify(t) { mut all => if (try all.pop()).ok() is .Some(b) { out.push(b) } } }
+    out
+}
+
+// For who sends and reads.
+
+/// Sends a packet once and at once. False: it did not go, as there are no keys yet, or it is not one that a program may send. The keys are then on their way.
+pub fn send_raw(mut a: State, to: edge_seal.Address, packet: [u8]) -> bool needs { edge_seal.Crypto, node_program.Udp } {
+    if !a.on || packet.len > 0 && packet[0] == LETTER { return false }
+    clock(mut a)
+    let went = a.e[0].send_app(to, packet, false)
+    flush(mut a)
+    went
+}
+/// All packets with this first byte that wait, in the order in which they came.
+pub fn take_raw(mut a: State, kind: u8) -> Vec<supernode_net.AppPacket> { a.raw.remove(kind) ?? [] }
+
+pub enum Taken { Off, Nothing, Got { letter: Arrived }, Sit { bell: u64 } }
+/// How a message is sent: for how long it is tried, how long its answer is awaited (0: none is), whether the bell for that
+/// is a socket, and whether what became of it is kept.
+@derive(std.Copy) pub struct Terms { pub for_us: i64, pub wait: i64 = 0, pub socket: bool = false, pub track: bool = false }
+/// Sends a message, and with `wait` keeps a bell for its answer, which is rung when that is there. `.None`: it is off, or too many wait already.
+pub fn post(mut a: State, who: edge_seal.Address, topic: str, payload: Vec<u8>, t: Terms) -> Option<(u64, u64)> needs { edge_seal.Crypto, node_program.Udp } {
+    if !a.on { return .None }
+    clock(mut a)
+    let now = a.e[0].us
+    let .Some(raw) = edge_seal.random(8) else { return .None }
+    let id = std.bytes.load_u64_be(raw, 0)
+    let k = LetterKey { id, who }
+    // Its answer may come when nobody waits for it any more, or before anybody asked for such ones.
+    if t.track { let _ = a.c.topics.insert("", now) }
+    let bell: u64 = 0
+    if t.wait > 0 {
+        if t.socket {
+            let fd = node_program.Udp.bell()
+            if fd < 0 { return .None }
+            bell = SOCKET_BELL + fd.to_u64()
+        } else if (try a.free.pop()).ok() is .Some(b) { bell = b } else { return .None }
+        a.c.waits.insert(k, (bell, if t.socket { 0 } else { now }, now + t.wait))
+        let _ = a.asked.insert(bell, who)
+    }
+    send_letter(mut a.e[0], mut a.c, k, std.bytes.of_str(topic), payload.clone(), t.for_us, t.track, a.e[0].wall / 1000000000, now)
+    flush(mut a)
+    .Some((id, bell))
+}
+/// The answer for a bell, when it is there. The bell is free after this.
+pub fn finish_bell(mut a: State, bell: u64) -> Option<Vec<u8>> needs { node_program.Udp } {
+    let out = a.c.answers.remove(bell)
+    let who = a.asked.remove(bell)
+    if out is .None {
+        let old: Option<LetterKey> = .None
+        a.c.waits.for_each() { k, w => if w.0 == bell { old = .Some(k) } }
+        if old is .Some(k) { let _ = a.c.waits.remove(k) }
+        if who is .Some(w) { a.c.count.unanswered(w) }
+    }
+    if bell >= SOCKET_BELL { node_program.Udp.shut((bell - SOCKET_BELL).to_i32()) } else { a.free.push(bell) }
+    out
+}
+pub fn answer(mut a: State, id: u64, who: edge_seal.Address, payload: Vec<u8>) -> bool needs { edge_seal.Crypto, node_program.Udp } {
+    if !a.on { return false }
+    clock(mut a)
+    send_letter(mut a.e[0], mut a.c, LetterKey { id, who, reply: true }, [], payload.clone(), KEEP_FOR, false, a.e[0].wall / 1000000000, a.e[0].us)
+    flush(mut a)
+    true
+}
+pub fn take(mut a: State, topic: str, sit: bool) -> Taken needs { edge_seal.Crypto, node_program.Udp } {
+    if !a.on { return .Off }
+    clock(mut a)
+    if take_letter(mut a.e[0], mut a.c, topic, !topic.is_empty() && !is_own(a.c, std.bytes.of_str(topic)), a.e[0].us) is .Some(letter) { flush(mut a); return .Got { letter } }
+    if !sit { return .Nothing }
+    let .Ok(bell) = try a.free.pop() else { return .Nothing }
+    let all = a.sitting.remove(topic) ?? []
+    all.push(bell)
+    let _ = a.sitting.insert(topic.clone(), move all)
+    .Sit { bell }
+}
+pub fn stand(mut a: State, topic: str, bell: u64) {
+    let _ = a.sitting.modify(topic) { mut all => all.retain() { b => b != bell } }
+    a.free.push(bell)
+}
+
+// For who looks.
+
+/// Another edge that we talk with, or that is on the own network.
+@derive(std.Copy) pub struct Near { pub address: edge_seal.Address, pub straight: bool, pub sealed: bool, pub around: bool }
+/// How it is in the network.
+pub struct View {
+    pub on: bool = false, pub version: u8 = edge_seal.VERSION, pub address: str = "", pub key: str = "", pub port: u16 = 0,
+    /// The supernode where it is, how far that is in microseconds, whether that one has us, and how many links there are: the second is for when the first is gone.
+    pub supernode: Option<u32> = .None, pub us: i64 = 0, pub attached: bool = false, pub ready: u64 = 0, pub tcp: bool = false,
+    pub near: Vec<Near> = [], pub sent: u64 = 0, pub received: u64 = 0, pub straight: u64 = 0, pub moves: u64 = 0,
+    /// Packets that came from programs with another version of the network. They are not read: such a program has to be brought up to date.
+    pub other_version: u64 = 0,
+    pub trouble: str = "",
+}
+pub fn view_of(a: State) -> View {
+    if a.me.is_empty() { return View { trouble: a.trouble.clone() } }
+    let v = View { on: a.on, address: a.me[0].public.address.text(), key: a.me[0].public.text(), trouble: a.trouble.clone() }
+    if !a.on { return v }
+    let e = a.e.get_view(0) ?? return v
+    let c = e.counts
+    v.port = e.port
+    v.attached = e.is_attached()
+    v.ready = e.links.len()
+    v.tcp = a.bridge > 0
+    v.sent = c.sent
+    v.received = c.received
+    v.straight = c.sent_direct
+    v.moves = c.moves
+    v.other_version = c.other_version
+    if !e.links.is_empty() { v.supernode = .Some(e.links[0].number); v.us = e.links[0].us }
+    for t in e.talked(1000) { v.near.push(Near { address: t.address, straight: t.straight, sealed: t.sealed, around: false }) }
+    for n in e.neighbours() {
+        let known = false
+        for i in 0..v.near.len() { if v.near[i].address == n.address { v.near[i].around = true; known = true } }
+        if !known { v.near.push(Near { address: n.address, straight: false, sealed: false, around: true }) }
+    }
+    if v.trouble.is_empty() {
+        v.trouble = if e.clock_is_wrong() { "the clock of this machine is wrong: no supernode takes it" }
+            else if a.settings.supernodes.is_empty() { if a.settings.discovery { "" } else { "no supernodes, and no discovery: it finds nobody" } }
+            else if !v.attached { "no supernode has it yet" } else { "" }
+    }
+    v
+}
+/// Whether a packet to this one goes at once, and whether straight.
+pub fn is_reached(a: State, who: edge_seal.Address) -> (bool, bool) { let e = a.e.get_view(0) ?? return (false, false); (e.reaches(who), e.is_straight(who)) }

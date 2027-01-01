@@ -8,6 +8,7 @@ server/stamp.blood
 # The shared libraries come from ../blood_lib with `make libs`. What lib.own names is ours.
 /lib/*
 !/lib/mycelium_node/
+!/lib/mycelium/
 !/lib/edge_seal/
 !/lib/fast_relay/
 !/lib/supernode_net/

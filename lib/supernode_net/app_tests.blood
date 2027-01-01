@@ -1,0 +1,113 @@
+/// Tests of what a program in the same process sends, of the version, and of a line that loses much.
+namespace supernode_net
+
+priv fn app_got(mut n: Net, b: u64) -> Vec<Vec<u8>> { [p.bytes.clone() for p in std.mem.take(mut n.edges[b].up_app)] }
+priv fn voice(i: u64, len: u64) -> Vec<u8> { let b: Vec<u8> = Vec.filled(len, 0u8); b[0] = 0x41; b[len - 1] = i.to_u8(); b }
+
+test "packets of a program go over two supernodes, and straight on one network" {
+    provide { edge_seal.Crypto } {
+        let n = net(2, 2, 31)
+        run_net(mut n, 1500)
+        assert has_all(n)
+        // Sound is not kept for later, and it does begin the handshake.
+        assert !send_now(mut n, 0, 1, voice(1, 86), false)
+        run_net(mut n, 1000)
+        assert n.edges[0].reaches(n.edges[1].address()) && app_got(mut n, 1).is_empty()
+        n.spies = true
+        n.seen.clear()
+        for i in 0u64..50 { assert send_now(mut n, 0, 1, voice(i, 86), false); run_net(mut n, 20) }
+        run_net(mut n, 200)
+        let came = app_got(mut n, 1)
+        assert came == [voice(i, 86) for i in 0u64..50]
+        // 48 of the head, 32 of the seal, and nothing else. With 6 of the sound and 28 of IPv4 and UDP that is 114, as chapter 8 of the plan says.
+        let sizes = [m.len() for m in n.seen if m[1] == fast_relay.PACKET && m.len() > 150]
+        assert sizes.len() == 150 && sizes[0] == 86 + 80
+        // The largest one still passes where 1280 bytes do, over IPv6 too.
+        assert fast_relay.HEAD + edge_seal.MORE + APP_MOST + 48 == 1280
+        assert send_now(mut n, 0, 1, voice(7, APP_MOST), false) && !send_now(mut n, 0, 1, voice(7, APP_MOST + 1), false)
+        run_net(mut n, 200)
+        assert app_got(mut n, 1) == [voice(7, APP_MOST)]
+        // On one network it goes straight, without a supernode.
+        n.lan = [1, 1]
+        run_net(mut n, 35000)
+        for _ in 0..20 { let _ = send_now(mut n, 0, 1, voice(3, 50), false); run_net(mut n, 20) }
+        run_net(mut n, 100)
+        let _ = app_got(mut n, 1)
+        assert n.edges[0].is_straight(n.edges[1].address())
+        let before = n.edges[0].counts.sent_direct
+        for i in 0u64..10 { assert send_now(mut n, 0, 1, voice(i, 50), false); run_net(mut n, 20) }
+        assert app_got(mut n, 1).len() == 10 && n.edges[0].counts.sent_direct >= before + 10
+    }
+}
+
+test "what may wait goes when there are keys, and a packet that is neither of a program nor of IPv6 goes nowhere" {
+    provide { edge_seal.Crypto } {
+        let n = net(2, 1, 32)
+        run_net(mut n, 1500)
+        for i in 0u64..3 { assert send_now(mut n, 0, 1, voice(i, 20), true) }
+        run_net(mut n, 1500)
+        assert app_got(mut n, 1) == [voice(i, 20) for i in 0u64..3]
+        assert !send_now(mut n, 0, 1, [0x60, 1, 2], true) && !send_now(mut n, 0, 1, [0x31], true) && !send_now(mut n, 0, 1, [], true) && !send_now(mut n, 0, 0, voice(1, 20), true)
+        // The other way too, with the keys that are there.
+        assert send_now(mut n, 1, 0, voice(9, 30), false)
+        run_net(mut n, 100)
+        assert app_got(mut n, 0) == [voice(9, 30)] && n.edges[0].up.is_empty()
+    }
+}
+
+test "an edge of another version gets nothing, and it is counted" {
+    provide { edge_seal.Crypto } {
+        let n = net(2, 1, 33)
+        n.lan = [1, 1]
+        run_net(mut n, 3000)
+        let (a, b) = (n.edges[0].address(), n.edges[1].address())
+        for version in [0u8, 1, 3] {
+            let was = n.edges[1].counts
+            for kind in [fast_relay.DIRECT, fast_relay.CALL, fast_relay.CALLED] {
+                let m = fast_relay.packet(fast_relay.Head { kind, dst: b, src: a, version }, fast_relay.TagKey {}, Vec.filled(66, 1u8))
+                n.edges[1].hear(at_edge(0), m)
+            }
+            assert n.edges[1].counts.other_version == was.other_version + 3 && n.edges[1].counts.refused == was.refused
+        }
+        let m = fast_relay.packet(fast_relay.Head { kind: fast_relay.DIRECT, dst: b, src: a }, fast_relay.TagKey {}, [3u8])
+        assert m[3] == edge_seal.VERSION
+    }
+}
+
+// How long in all, in ms, the edge is without a supernode that has it, and how often it changes.
+priv fn hard_times(loss: u64, seed: u64, supers: u64) -> (i64, u64, i64) needs { edge_seal.Crypto } {
+    let n = net(2, supers, seed)
+    n.loss = loss
+    let begun = n.now
+    while n.now - begun < 20000 && !has_all(n) { run_net(mut n, 50) }
+    let first = n.now - begun
+    let moves = n.edges[0].counts.moves
+    let away: i64 = 0
+    for _ in 0..1200 { run_net(mut n, 100); if !n.edges[0].is_attached() { away += 100 } }
+    (away, n.edges[0].counts.moves - moves, first)
+}
+test "a line that loses a fifth of all packets keeps its supernode for two minutes" (seed: u64) {
+    provide { edge_seal.Crypto } {
+        for supers in [1u64, 2] {
+            let (away, _, first) = hard_times(20, seed, supers)
+            assert away <= 3000
+            assert first <= 5000
+        }
+    }
+}
+test "when nobody answers for six seconds the same supernode goes on at once" {
+    provide { edge_seal.Crypto } {
+        let n = net(2, 2, 35)
+        run_net(mut n, 3000)
+        assert send_now(mut n, 0, 1, voice(1, 20), true)
+        run_net(mut n, 1000)
+        let _ = app_got(mut n, 1)
+        n.internet = false
+        run_net(mut n, 6000)
+        n.internet = true
+        run_net(mut n, 700)
+        assert send_now(mut n, 0, 1, voice(2, 20), false)
+        run_net(mut n, 300)
+        assert app_got(mut n, 1) == [voice(2, 20)]
+    }
+}

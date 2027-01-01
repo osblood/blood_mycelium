@@ -1,6 +1,10 @@
 /// Who a node is. All comes from one secret of 32 bytes: a key to sign with, a key to agree on secrets with, and from both the address.
 namespace edge_seal
 
+/// The version of the network. It stands in the open in each packet, and it is under the handshake of two edges. There is one: an edge talks with
+/// edges of this version, and with no others. Version 1 was Mycelium with links over TCP and QUIC and addresses in `400::/7`.
+pub const VERSION: u8 = 2
+
 pub shareable extern service Crypto {
     priv fn x_public(seed: [u8], mut out: [u8]) -> i32 = "edge_x_public"
     priv fn x_shared(seed: [u8], key: [u8], mut out: [u8]) -> i32 = "edge_x_shared"

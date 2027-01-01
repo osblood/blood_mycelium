@@ -35,9 +35,9 @@ priv fn packet_of(tcp: bool, port: u16, seq: u32, ack: u32, flags: u8, n: u64, f
 priv fn lined(all: Vec<Vec<u8>>) -> Vec<u8> { let b = std.bytes.Bytes.new(); for p in all { node_program.add_packet(mut b, p) }; std.bytes.Bytes.into_vec(move b) }
 
 test "packets are put together for the machine, and come apart as they were" (seed: u64) {
-    provide { mycelium_node.Wires, node_program.Udp } {
+    provide { node_program.Udp } {
         let two: Vec<u8> = Vec.filled(8, 0u8)
-        assert mycelium_node.Wires.tun_pair(mut two) == 0
+        assert node_program.Udp.tun_pair(mut two) == 0
         let (x, y) = (std.bytes.load_u32_le(two, 0).to_i32(), std.bytes.load_u32_le(two, 4).to_i32())
         let (r, room, piece): (std.rand.Rng, Vec<u8>, Vec<u8>) = (std.rand.seeded(seed), Vec.filled(node_program.ROOM, 0u8), Vec.filled(70000, 0u8))
         // On a machine that is not Linux there is no such interface.
@@ -48,8 +48,8 @@ test "packets are put together for the machine, and come apart as they were" (se
             for i in 0u64..20 { all.push(packet_of(tcp, 99, 4294960000 + (i * 1001 % 7000).to_u32(), 5, 0x10, 1001, i.to_u8())) }
             if tcp { all.clear(); for i in 0u64..20 { all.push(packet_of(true, 99, 1000 + (i * 1001).to_u32(), 5, 0x10, 1001, i.to_u8())) } }
             assert node_program.Udp.card_write(x, lined(all)) == 20
-            assert mycelium_node.Wires.tun_read(y, mut piece) == 10 + 40 + (if tcp { 32 } else { 8 }) + 20020
-            assert mycelium_node.Wires.tun_read(y, mut piece) < 0
+            assert node_program.Udp.tun_read(y, mut piece) == 10 + 40 + (if tcp { 32 } else { 8 }) + 20020
+            assert node_program.Udp.tun_read(y, mut piece) < 0
         }
         // All kinds after each other.
         for _ in 0..40 {
@@ -71,7 +71,7 @@ test "packets are put together for the machine, and come apart as they were" (se
             while k > 0 { for v in room[0..k.to_u64()] { got.push(v) }; k = node_program.Udp.card_read(y, mut room) }
             assert got == want
         }
-        mycelium_node.Wires.shut(x)
-        mycelium_node.Wires.shut(y)
+        node_program.Udp.shut(x)
+        node_program.Udp.shut(y)
     }
 }

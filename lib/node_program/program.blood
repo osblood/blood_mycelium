@@ -5,11 +5,31 @@ pub shareable extern service Udp {
     pub fn port(fd: i32) -> i32 = "node_port"
     pub fn recv(fd: i32, mut out: [u8]) -> i64 = "node_recv"
     pub fn send(fd: i32, packets: [u8]) -> i32 = "node_send"
-    /// Calls on the own network over IPv4; those over IPv6 are in `mycelium_node.Wires`.
+    pub fn shut(fd: i32) = "node_shut"
+    /// Waits for many sockets at once: each has a number, and those with something new are told, 8 bytes each. See wait.c.
+    pub fn poll_new() -> i32 = "node_poll_new"
+    pub fn watch(poll: i32, fd: i32, token: u64, edge: i32) -> i32 = "node_watch"
+    pub fn wait(poll: i32, mut out: [u8], ms: i32) -> i32 = "node_wait"
+    /// A socket that can be read after `ring`, and not any more after `quiet`.
+    pub fn bell() -> i32 = "node_bell"
+    pub fn ring(fd: i32) = "node_ring"
+    pub fn quiet(fd: i32) = "node_quiet"
+    /// Calls on the own network over IPv6.
+    pub fn ear(port: i32) -> i32 = "node_ear"
+    pub fn call(fd: i32, port: i32, bytes: [u8]) -> i32 = "node_call"
+    pub fn hear(fd: i32, mut out: [u8], mut from: [u8], mut scope: [u8]) -> i32 = "node_hear"
+    /// The same over IPv4.
     pub fn ear4(port: i32) -> i32 = "node_ear4"
     pub fn call4(fd: i32, port: i32, call: [u8]) -> i32 = "node_call4"
     pub fn hear4(fd: i32, mut out: [u8], mut from: [u8]) -> i32 = "node_hear4"
-    /// The network interface with many packets at a time. `mycelium_node.Wires` gives it its address.
+    /// The network interface: see tun.c. Only Linux has it, elsewhere each call says -38.
+    pub fn tun_set(name: [u8], address: [u8], net: [u8], bits: i32, mtu: i32) -> i32 = "node_tun_set"
+    pub fn tun_is(name: [u8], address: [u8]) -> i32 = "node_tun_is"
+    priv fn tun_keep(name: [u8], user: [u8]) -> i32 = "node_tun_keep"
+    priv fn tun_drop(name: [u8]) -> i32 = "node_tun_drop"
+    pub fn tun_pair(mut out: [u8]) -> i32 = "node_tun_pair"
+    pub fn tun_read(fd: i32, mut out: [u8]) -> i64 = "node_tun_read"
+    /// The interface with many packets at a time.
     pub fn card(name: [u8]) -> i32 = "node_card"
     pub fn card_read(fd: i32, mut out: [u8]) -> i64 = "node_card_read"
     pub fn card_write(fd: i32, packets: [u8]) -> i32 = "node_card_write"
@@ -123,3 +143,16 @@ pub fn list_from(path: str) -> Vec<supernode_net.Known> needs { std.sys.Fs } fai
 }
 
 pub fn table_key() -> std.crypto.SipKey needs { edge_seal.Crypto } { let b: [u8; 16] = [0u8; 16]; let r = edge_seal.random(16) ?? Vec.filled(16, 0u8); for i in 0..16 { b[i] = r[i] }; std.crypto.SipKey.from_bytes(b) }
+
+/// Makes an interface that stays, and that a program of `user` may take: so an edge needs no rights itself. `net` with `bits` goes over it. Gives what is wrong.
+pub fn keep_interface(name: str, user: str, address: edge_seal.Address, net: edge_seal.Address, bits: i32, mtu: i32) -> str needs { Udp } {
+    let n = std.bytes.of_str(name)
+    let bad = Udp.tun_keep(n, std.bytes.of_str(user))
+    if bad == 0 { bad = Udp.tun_set(n, address_bytes(address), address_bytes(net), bits, mtu) }
+    match bad { 0 => "", -1 => "only root may do this", -2 => "there is no user $user", -16 => "the interface $name is in use", -38 => "this machine has no TUN interfaces", _ => "the interface $name cannot be made: error ${-bad}" }
+}
+pub fn drop_interface(name: str) -> str needs { Udp } {
+    let bad = Udp.tun_drop(std.bytes.of_str(name))
+    match bad { 0 => "", -1 => "only root may do this", -16 => "the interface $name is in use", -38 => "this machine has no TUN interfaces", _ => "the interface $name cannot be taken away: error ${-bad}" }
+}
+pub fn address_bytes(a: edge_seal.Address) -> Vec<u8> { let b = std.bytes.Bytes.with_capacity(16); a.put(mut b); std.bytes.Bytes.into_vec(move b) }

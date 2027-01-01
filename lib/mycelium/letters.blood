@@ -1,0 +1,434 @@
+/// Messages between edges, of any size up to 16 MiB: cut into packets, sent again until the other one has them, and put together there.
+/// Each packet is one of a program, kind LETTER: from whom it is, and that nobody changed it, is known from the seal.
+///   0 LETTER, 1..4 zero, 4 the number of the message, 12 what this is, 14 zero, 16 the rest
+namespace mycelium
+
+pub const LETTER_MOST: u64 = 16777216
+priv const INIT: u16 = 0x8000
+priv const DONE: u16 = 0x4000
+priv const ABORTED: u16 = 0x2000
+priv const CHUNK: u16 = 0x1000
+priv const READ: u16 = 0x0800
+priv const REPLY: u16 = 0x0400
+priv const INLINE: u16 = 0x0200
+priv const ACK: u16 = 0x0100
+/// The first byte of a packet of a message. Programs take others for packets of their own: 0x40 to 0x4f.
+pub const LETTER: u8 = 0x48
+priv const HEAD_BYTES: u64 = 16
+/// So much of a message goes into its first packet, less its topic.
+// With 16 bytes before it, and 9 or 24 more, it stays below supernode_net.APP_MOST.
+priv const INLINE_MOST: u64 = 1100
+priv const CHUNK_BYTES: u64 = 1100
+priv const CHUNK_LEAST: u64 = 250
+priv const FIRST_WAIT: i64 = 250000
+priv const LEAST_WAIT: i64 = 50000
+priv const MOST_WAIT: i64 = 4 * SEC
+priv const WINDOW: u64 = 64
+priv const WINDOW_LEAST: u64 = 4
+priv const WINDOW_MOST: u64 = 1024
+priv const KEEP_FOR: i64 = 300 * SEC
+/// Messages that are known to have come, in each of two halves.
+priv const RECENT: u64 = 8192
+/// What may be under way to us: of all, and of one node.
+priv const COMING_MOST: u64 = 268435456
+priv const COMING_EACH: u64 = 67108864
+priv const READY_MOST: u64 = 10000
+priv const READY_BYTES: u64 = 268435456
+/// A topic is taken while somebody asks for it.
+priv const TOPIC_FOR: i64 = 60 * SEC
+/// Microseconds.
+pub const SEC: i64 = 1000000
+
+@derive(std.Copy, std.Eq, std.Hash) pub struct LetterKey { pub id: u64, pub who: edge_seal.Address, pub reply: bool = false }
+impl std.SipHash for LetterKey { fn sip_hash(x: LetterKey, key: std.crypto.SipKey) -> u64 { let b: [u8; 25] = [0u8; 25]; std.bytes.store_u64_le_slice(mut b, 0, x.id); std.bytes.store_u64_le_slice(mut b, 8, x.who.hi); std.bytes.store_u64_le_slice(mut b, 16, x.who.lo); b[24] = if x.reply { 1 } else { 0 }; key.hash24(b) } }
+
+@derive(std.Copy, std.Eq) pub enum Stage { Pending, Sending, Received, Read, Aborted }
+@derive(std.Copy) priv struct Bit { priv at: i64 = 0, priv tries: u32 = 0, priv state: u8 = 0 }
+
+/// One that goes out.
+pub struct Going {
+    pub topic: Vec<u8>, pub data: Vec<u8>, pub stage: Stage, pub inline: bool, pub known: bool = false,
+    pub init_at: i64, pub init_tries: u32 = 0, pub done_at: i64 = 0, pub done_tries: u32 = 0,
+    pub bits: Vec<Bit> = [], pub acked: u64 = 0, pub flying: u64 = 0, pub next: u64 = 0, pub window: u64, pub bit_due: i64 = 0,
+    pub due: i64 = 0, pub until: i64, pub track: bool = false, pub size: u64, pub made: i64 = 0,
+}
+/// How one that went out is doing, for who asks later.
+@derive(std.Copy) pub struct Fate { pub stage: Stage, pub size: u64, pub acked: u64 = 0, pub made: i64, pub until_wall: i64, pub forget: i64 }
+
+/// One that comes in.
+priv struct Coming { priv topic: Vec<u8>, priv data: Vec<u8>, priv size: u64, priv parts: Map<u64, (u64, u64)> = Map.new(), priv got: u64 = 0, priv at: i64 }
+
+/// One that came.
+pub struct Arrived { pub id: u64, pub from: edge_seal.Address, pub topic: str, pub payload: Vec<u8>, pub at: i64 }
+
+/// How long a node takes to answer a packet, and how many can be under way.
+@derive(std.Copy) pub struct Pace { pub usual: i64 = 0, pub spread: i64 = 0, pub samples: u64 = 0, pub window: u64 = WINDOW, pub again: u64 = 0 }
+
+pub struct Letters {
+    pub sip: std.crypto.SipKey,
+    pub going: std.SecureMap<LetterKey, Going>, pub fates: std.SecureMap<LetterKey, Fate>,
+    pub coming: std.SecureMap<LetterKey, Coming>, pub coming_bytes: u64 = 0,
+    pub recent: std.SecureMap<LetterKey, bool>, pub before: std.SecureMap<LetterKey, bool>, pub turned: i64 = 0,
+    pub ready: Map<str, Vec<Arrived>> = Map.new(), pub ready_bytes: u64 = 0, pub topics: Map<str, i64> = Map.new(), pub always: Vec<str> = [],
+    /// Who waits for the answer to a message: the number of a bell, since when, and until when. When
+    /// that is 0 its time says nothing of the network: the other one answers when it has something.
+    pub waits: std.SecureMap<LetterKey, (u64, i64, i64)>, pub answers: Map<u64, Vec<u8>> = Map.new(), pub rings: Vec<u64> = [], pub came: Vec<str> = [],
+    pub paces: std.SecureMap<edge_seal.Address, Pace>, pub next_due: i64 = 0, pub count: Count = Count {},
+}
+
+pub fn new_letters(key: std.crypto.SipKey, now: i64) -> Letters {
+    Letters {
+        sip: key, turned: now, going: std.SecureMap.with_key(key), fates: std.SecureMap.with_key(key), coming: std.SecureMap.with_key(key),
+        recent: std.SecureMap.with_key(key), before: std.SecureMap.with_key(key), waits: std.SecureMap.with_key(key), paces: std.SecureMap.with_key(key),
+    }
+}
+
+priv fn head_of(id: u64, flags: u16) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(64)
+    b.push_u32_be(LETTER.to_u32() << 24)
+    b.push_u64_be(id)
+    b.push_u16_be(flags)
+    b.push_u16_be(0)
+    b
+}
+
+priv const PACES_MOST: u64 = 20000
+priv fn put(mut m: supernode_net.Edge, who: edge_seal.Address, head: [u8], body: [u8]) needs { edge_seal.Crypto } {
+    let b = std.bytes.Bytes.with_capacity(head.len + body.len)
+    b.push_bytes(head)
+    b.push_bytes(body)
+    let _ = m.send_app(who, b.view_of(), true)
+}
+
+// Sending.
+
+pub fn Pace.wait(p: Pace) -> i64 { if p.samples == 0 { FIRST_WAIT } else { std.num.clamp(p.usual + std.num.max(p.spread * 4, 10000), LEAST_WAIT, MOST_WAIT) } }
+priv fn Pace.learn(mut p: Pace, took: i64) {
+    if p.samples == 0 { p.usual = took; p.spread = took / 2 } else {
+        let off = if took > p.usual { took - p.usual } else { p.usual - took }
+        p.spread = (p.spread * 3 + off) / 4
+        p.usual = (p.usual * 7 + took) / 8
+    }
+    p.samples += 1
+}
+priv fn learn(mut c: Letters, who: edge_seal.Address, took: Option<i64>, window: Option<u64>) {
+    if took is .None && window is .None { return () }
+    let k = who
+    let p = c.paces.get_cloned(k) ?? Pace {}
+    if took is .Some(t) { p.learn(t) }
+    if window is .Some(w) { p.window = std.num.clamp(w, WINDOW_LEAST, WINDOW_MOST) }
+    if c.paces.len() >= PACES_MOST && !c.paces.contains(k) { c.paces.clear() }
+    c.paces.insert(k, p)
+}
+priv fn pace_of(c: Letters, who: edge_seal.Address) -> Pace { c.paces.get_cloned(who) ?? Pace {} }
+/// The first packet of a message is small, and everything waits for it: it does not wait for longer than a second when the other one is not further away.
+priv const INIT_WAIT: i64 = SEC
+priv fn later_init(wait: i64, tries: u32) -> i64 { std.num.max(wait, std.num.min(later(wait, tries), INIT_WAIT)) }
+/// At most four times as long. What keeps a busy line free is the window, which halves each time that something is late; waiting longer and longer for
+/// each packet only makes a line that loses much slow.
+priv fn later(wait: i64, tries: u32) -> i64 { std.num.min(wait << std.num.min(tries, 2).to_i64(), MOST_WAIT) }
+
+priv fn put_init(mut m: supernode_net.Edge, mut c: Letters, k: LetterKey, g: Going, now: i64) needs { edge_seal.Crypto } {
+    let b = head_of(k.id, INIT | (if k.reply { REPLY } else { 0 }) | (if g.inline { INLINE } else { 0 }))
+    b.push_u64_be(g.size)
+    b.push_byte(g.topic.len().to_u8())
+    b.push_bytes(g.topic)
+    if g.inline { put(mut m, k.who, b.view_of(), g.data) } else { put(mut m, k.who, b.view_of(), []) }
+}
+priv fn put_bit(mut m: supernode_net.Edge, mut c: Letters, k: LetterKey, g: Going, i: u64, now: i64) needs { edge_seal.Crypto } {
+    let from = i * CHUNK_BYTES
+    let to = std.num.min(from + CHUNK_BYTES, g.data.len())
+    let b = head_of(k.id, CHUNK | (if k.reply { REPLY } else { 0 }))
+    b.push_u64_be(i)
+    b.push_u64_be(from)
+    b.push_u64_be(to - from)
+    put(mut m, k.who, b.view_of(), g.data[from..to])
+}
+priv fn into_bits(mut g: Going) { g.inline = false; g.stage = .Sending; g.bits = Vec.filled((g.data.len() + CHUNK_BYTES - 1) / CHUNK_BYTES, Bit {}) }
+
+/// Sends what is due of one message, and says when to look again.
+priv fn push_on(mut m: supernode_net.Edge, mut c: Letters, k: LetterKey, mut g: Going, now: i64) needs { edge_seal.Crypto } {
+    let wait = pace_of(c, k.who).wait()
+    let due: i64 = g.until
+    let again: u64 = 0
+    if !g.known {
+        if g.init_tries == 0 && g.init_at == 0 { put_init(mut m, mut c, k, g, now); g.init_at = now } else if now >= g.init_at + later_init(wait, g.init_tries) {
+            put_init(mut m, mut c, k, g, now)
+            g.init_at = now
+            g.init_tries += 1
+            again += 1
+        }
+        due = std.num.min(due, g.init_at + later_init(wait, g.init_tries))
+    }
+    if g.stage == .Sending {
+        if g.bit_due != 0 && now >= g.bit_due {
+            g.bit_due = 0
+            let slow = false
+            for i in 0..g.next {
+                let x = g.bits[i]
+                if x.state != 1 { continue }
+                let t = x.at + later(wait, x.tries)
+                if now >= t {
+                    put_bit(mut m, mut c, k, g, i, now)
+                    x.at = now
+                    x.tries += 1
+                    g.bits[i] = x
+                    t = now + later(wait, x.tries)
+                    again += 1
+                    slow = true
+                }
+                if g.bit_due == 0 || t < g.bit_due { g.bit_due = t }
+            }
+            if slow { g.window = std.num.max(g.window / 2, WINDOW_LEAST) }
+        }
+        while g.next < g.bits.len() && g.flying < g.window {
+            put_bit(mut m, mut c, k, g, g.next, now)
+            g.bits[g.next] = Bit { at: now, state: 1 }
+            g.flying += 1
+            g.next += 1
+            if g.bit_due == 0 || now + wait < g.bit_due { g.bit_due = now + wait }
+        }
+        if g.acked == g.bits.len() {
+            if g.done_at == 0 || now >= g.done_at + later(wait, g.done_tries) {
+                if g.done_at != 0 { g.done_tries += 1; again += 1 }
+                g.done_at = now
+                let b = head_of(k.id, DONE | (if k.reply { REPLY } else { 0 }))
+                b.push_u64_be(g.bits.len())
+                b.push_bytes(std.hash.blake3(g.data))
+                put(mut m, k.who, b.view_of(), [])
+            }
+            due = std.num.min(due, g.done_at + later(wait, g.done_tries))
+        } else if g.bit_due != 0 { due = std.num.min(due, g.bit_due) }
+    }
+    g.due = due
+    if c.next_due == 0 || due < c.next_due { c.next_due = due }
+    if again > 0 {
+        c.count.again += again
+        let p = c.paces.get_cloned(k.who) ?? Pace {}; p.again += again; c.paces.insert(k.who, p)
+    }
+}
+
+priv fn finish(mut c: Letters, k: LetterKey, g: Going, stage: Stage, now: i64) {
+    if !g.track { return () }
+    c.fates.insert(k, Fate { stage, size: g.size, acked: if stage == .Aborted { 0 } else { g.size }, made: g.made, until_wall: g.made + (g.until - g.init_at) / SEC, forget: std.num.max(g.until, now) + KEEP_FOR })
+}
+
+/// Begins to send a message. It goes on by itself until the other one has it, or `for_us` are over.
+pub fn send_letter(mut m: supernode_net.Edge, mut c: Letters, k: LetterKey, topic: [u8], move data: Vec<u8>, for_us: i64, track: bool, wall: i64, now: i64) needs { edge_seal.Crypto } {
+    let size = data.len()
+    let g = Going { topic: topic.to_vec(), inline: size + topic.len <= INLINE_MOST, data: move data, stage: .Pending, init_at: 0, window: pace_of(c, k.who).window, until: now + std.num.clamp(for_us, SEC, KEEP_FOR), track, size, made: wall }
+    // The bytes go along with the first packet, without waiting for its answer.
+    if !g.inline { into_bits(mut g) }
+    push_on(mut m, mut c, k, mut g, now)
+    c.count.sent(k.who, size, k.reply)
+    c.going.insert(k, move g)
+}
+
+/// What became of one that was sent, for as long as that is known.
+pub fn fate_of(c: Letters, k: LetterKey, now: i64, wall: i64) -> Option<Fate> {
+    if c.going.get_view(k) is .Some(g) { return .Some(Fate { stage: if g.inline { .Pending } else { .Sending }, size: g.size, acked: std.num.min(g.acked * CHUNK_BYTES, g.size), made: g.made, until_wall: wall + (g.until - now) / SEC, forget: 0 }) }
+    c.fates.get_cloned(k)
+}
+
+/// An answer to a packet of ours.
+priv fn on_ack(mut m: supernode_net.Edge, mut c: Letters, k: LetterKey, flags: u16, body: [u8], now: i64) needs { edge_seal.Crypto } {
+    let .Some(found) = c.going.remove(k) else { return () }
+    let g = move found
+    let took: Option<i64> = .None
+    let over = false
+    if flags & INIT != 0 {
+        if !g.known && g.init_tries == 0 { took = .Some(now - g.init_at) }
+        g.known = true
+        if flags & DONE != 0 && (flags & INLINE != 0 || !g.inline) { over = true } else if g.inline { into_bits(mut g) }
+    } else if flags & CHUNK != 0 {
+        if g.stage == .Sending && body.len >= 8 {
+            let i = std.bytes.load_u64_be(body, 0)
+            if i < g.next {
+                let x = g.bits[i]
+                if x.state == 1 {
+                    if x.tries == 0 { took = .Some(now - x.at) }
+                    x.state = 2
+                    g.bits[i] = x
+                    g.known = true
+                    g.acked += 1
+                    g.flying -= 1
+                    g.window = std.num.min(g.window + 1, WINDOW_MOST)
+                }
+            }
+        }
+    } else if flags & DONE != 0 {
+        if g.stage == .Sending && g.done_at != 0 { over = true; if g.done_tries == 0 { took = .Some(now - g.done_at) } }
+    }
+    learn(mut c, k.who, took, if over && !g.bits.is_empty() { .Some(g.window) } else { .None })
+    if over { finish(mut c, k, g, .Received, now); return () }
+    push_on(mut m, mut c, k, mut g, now)
+    c.going.insert(k, move g)
+}
+
+// Receiving.
+
+priv fn is_recent(c: Letters, k: LetterKey) -> bool { c.recent.contains(k) || c.before.contains(k) }
+priv fn note_recent(mut c: Letters, k: LetterKey, now: i64) {
+    if c.recent.len() >= RECENT || now - c.turned > KEEP_FOR { c.before = std.mem.replace(mut c.recent, std.SecureMap.with_key(c.sip)); c.turned = now }
+    c.recent.insert(k, true)
+}
+
+/// Whether a message on this topic is wanted here.
+priv fn is_wanted(c: Letters, topic: [u8], now: i64) -> bool { if c.topics.lookup_bytes(topic) is .Some(at) { now - at < TOPIC_FOR || is_own(c, topic) } else { false } }
+/// These stay open, however long all who read them are busy. Nobody is told that a message on one was read.
+priv fn is_own(c: Letters, topic: [u8]) -> bool { for t in c.always { if std.bytes.eq(std.bytes.of_str(t), topic) { return true } }; false }
+
+priv fn deliver(mut c: Letters, k: LetterKey, topic: [u8], move data: Vec<u8>, now: i64) {
+    let from = k.who
+    note_recent(mut c, k, now)
+    c.count.received(from, data.len(), k.reply)
+    if k.reply {
+        if c.waits.remove(LetterKey { id: k.id, who: k.who }) is .Some((bell, at, _)) { if at > 0 { c.count.answered(from, std.num.max(now - at, 0).to_u64()) }; let _ = c.answers.insert(bell, move data); c.rings.push(bell); return () }
+        // Somebody may ask for answers that nobody waits for.
+        if !is_wanted(c, [], now) { return () }
+    }
+    let .Some(name) = (try std.text.from_utf8(topic.to_vec())).ok() else { return () }
+    if c.ready_bytes + data.len() > READY_BYTES { c.count.lost += 1; return () }
+    let all = c.ready.remove(name) ?? []
+    if all.len() >= READY_MOST { c.count.lost += 1 } else {
+        c.ready_bytes += data.len()
+        all.push(Arrived { id: k.id, from, topic: name.clone(), payload: move data, at: now })
+        c.came.push(name.clone())
+    }
+    let _ = c.ready.insert(name, move all)
+}
+
+/// The oldest message on a topic. Who asks for a topic opens it for a while.
+pub fn take_letter(mut m: supernode_net.Edge, mut c: Letters, topic: str, tell: bool, now: i64) -> Option<Arrived> needs { edge_seal.Crypto } {
+    let _ = c.topics.insert(topic.clone(), now)
+    let got: Option<Arrived> = .None
+    let empty = false
+    let _ = c.ready.modify(topic) { mut all => got = (try all.remove(0)).ok(); empty = all.is_empty() }
+    if empty { let _ = c.ready.remove(topic) }
+    if got is .Some(a) {
+        c.ready_bytes -= a.payload.len()
+        if tell { let b = head_of(a.id, READ); put(mut m, a.from, b.view_of(), []) }
+    }
+    got
+}
+
+/// The message, when all of it is there.
+priv fn whole(mut x: Coming) -> bool {
+    if x.got != x.size { return false }
+    let at: u64 = 0
+    let parts = x.parts.entries()
+    parts.sort_by_key { p => p.1.0 }
+    for (_, (from, n)) in parts { if from != at { return false }; at += n }
+    at == x.size
+}
+priv fn drop_coming(mut c: Letters, k: LetterKey) -> Option<Coming> { let x = c.coming.remove(k); if x is .Some(v) { c.coming_bytes -= v.size }; x }
+
+priv fn echo(mut m: supernode_net.Edge, mut c: Letters, k: LetterKey, flags: u16, body: [u8], now: i64) needs { edge_seal.Crypto } {
+    let b = head_of(k.id, flags | ACK)
+    b.push_bytes(body)
+    put(mut m, k.who, b.view_of(), [])
+}
+
+priv fn on_init(mut m: supernode_net.Edge, mut c: Letters, k: LetterKey, flags: u16, body: [u8], now: i64) needs { edge_seal.Crypto } {
+    if body.len < 9 { return () }
+    let size = std.bytes.load_u64_be(body, 0)
+    let from = 9 + body[8].to_u64()
+    if body.len < from { return () }
+    let topic = body[9..from]
+    if !k.reply && !is_wanted(c, topic, now) { c.count.refused += 1; return () }
+    let reply: u16 = if k.reply { REPLY } else { 0 }
+    if flags & INLINE != 0 {
+        if !is_recent(c, k) {
+            if body.len - from != size { return () }
+            deliver(mut c, k, topic, body[from..body.len].to_vec(), now)
+        }
+        echo(mut m, mut c, k, INIT | INLINE | DONE | reply, [], now)
+        return ()
+    }
+    if is_recent(c, k) { echo(mut m, mut c, k, flags | DONE, body, now); return () }
+    if size > LETTER_MOST { return () }
+    // The same again: what came of it already is kept.
+    let same = if c.coming.get_view(k) is .Some(x) { x.size == size && std.bytes.eq(x.topic, topic) } else { false }
+    if !same {
+        let _ = drop_coming(mut c, k)
+        let theirs: u64 = 0
+        c.coming.for_each() { o, x => if o.who == k.who { theirs += x.size } }
+        if c.coming_bytes + size > COMING_MOST || theirs + size > COMING_EACH { c.count.lost += 1; return () }
+        c.coming_bytes += size
+        c.coming.insert(k, Coming { topic: topic.to_vec(), data: [], size, at: now })
+    }
+    echo(mut m, mut c, k, flags, body, now)
+}
+
+priv fn on_chunk(mut m: supernode_net.Edge, mut c: Letters, k: LetterKey, flags: u16, body: [u8], now: i64) needs { edge_seal.Crypto } {
+    if body.len < 24 { return () }
+    let (i, from, n) = (std.bytes.load_u64_be(body, 0), std.bytes.load_u64_be(body, 8), std.bytes.load_u64_be(body, 16))
+    let .Some(found) = c.coming.remove(k) else {
+        if is_recent(c, k) { echo(mut m, mut c, k, flags, body[0..24], now) }
+        return ()
+    }
+    let x = move found
+    let good = n == body.len - 24 && n <= x.size && from <= x.size - n && (n >= CHUNK_LEAST || from + n == x.size) && i <= x.size / CHUNK_LEAST
+    if !good { c.coming.insert(k, move x); return () }
+    if x.data.len() < from + n { let b = std.bytes.Bytes.from_vec(std.mem.take(mut x.data)); b.resize(if from + n > x.size / 2 { x.size } else { std.num.min((from + n) * 2, x.size) }, 0u8); x.data = std.bytes.Bytes.into_vec(move b) }
+    let _ = std.slice.copy_bytes(mut x.data.items.slice_mut(from, from + n), body[24..body.len])
+    if x.parts.replace(i, (from, n)) is .Some(was) { x.got -= was.1 }
+    x.got += n
+    if whole(mut x) {
+        c.coming_bytes -= x.size
+        let topic = std.mem.take(mut x.topic)
+        deliver(mut c, k, topic, std.mem.take(mut x.data), now)
+    } else { c.coming.insert(k, move x) }
+    echo(mut m, mut c, k, flags, body[0..24], now)
+}
+
+/// A packet of a message, opened.
+priv fn on_letter(mut m: supernode_net.Edge, mut c: Letters, src: edge_seal.Address, p: [u8], now: i64) needs { edge_seal.Crypto } {
+    if p.len < HEAD_BYTES { return () }
+    let id = std.bytes.load_u64_be(p, 4)
+    let flags = std.bytes.load_u16_be(p, 12)
+    let body = p[16..p.len]
+    let k = LetterKey { id, who: src, reply: flags & REPLY != 0 }
+    if flags & ACK != 0 { on_ack(mut m, mut c, k, flags, body, now) } else if flags & INIT != 0 { on_init(mut m, mut c, k, flags, body, now) } else if flags & CHUNK != 0 { on_chunk(mut m, mut c, k, flags, body, now) } else if flags & DONE != 0 {
+        // A message without any byte has no chunk that could complete it.
+        let empty = if c.coming.get_view(k) is .Some(x) { x.size == 0 } else { false }
+        if empty { if drop_coming(mut c, k) is .Some(x) { deliver(mut c, k, x.topic, [], now) } }
+        if is_recent(c, k) { echo(mut m, mut c, k, flags, body, now) }
+    } else if flags & READ != 0 {
+        let sent = LetterKey { id, who: src }
+        if c.going.remove(sent) is .Some(g) { finish(mut c, sent, g, .Read, now) } else if c.fates.get_cloned(sent) is .Some(f) { if f.stage == .Received { c.fates.insert(sent, Fate { stage: .Read, ..f }) } }
+    } else if flags & ABORTED != 0 { let _ = drop_coming(mut c, k) }
+}
+
+/// What is due, and what is forgotten.
+pub fn letters_tick(mut m: supernode_net.Edge, mut c: Letters, now: i64) needs { edge_seal.Crypto } {
+    if c.next_due != 0 && now >= c.next_due {
+        c.next_due = 0
+        let due: Vec<LetterKey> = []
+        c.going.for_each() { k, g => if g.due <= now { due.push(k) } else if c.next_due == 0 || g.due < c.next_due { c.next_due = g.due } }
+        for k in due {
+            let .Some(found) = c.going.remove(k) else { continue }
+            let g = move found
+            if now >= g.until {
+                c.count.lost += 1
+                let b = head_of(k.id, ABORTED | (if k.reply { REPLY } else { 0 }))
+                put(mut m, k.who, b.view_of(), [])
+                finish(mut c, k, g, .Aborted, now)
+                continue
+            }
+            push_on(mut m, mut c, k, mut g, now)
+            c.going.insert(k, move g)
+        }
+    }
+}
+pub fn letters_sweep(mut c: Letters, now: i64) {
+    let late: Vec<(LetterKey, u64)> = []
+    c.waits.for_each() { k, w => if w.2 <= now { late.push((k, w.0)) } }
+    for (k, bell) in late { let _ = c.waits.remove(k); c.rings.push(bell) }
+    let old: Vec<LetterKey> = []
+    c.coming.for_each() { k, x => if now - x.at >= KEEP_FOR { old.push(k) } }
+    for k in old { let _ = drop_coming(mut c, k) }
+    c.fates.retain() { _, f => f.forget > now }
+    let shut = [t.clone() for (t, at) in c.topics.entries() if now - at >= TOPIC_FOR && !is_own(c, std.bytes.of_str(t))]
+    for t in shut { let _ = c.topics.remove(t); if c.ready.remove(t) is .Some(all) { for a in all { c.ready_bytes -= a.payload.len() } } }
+}

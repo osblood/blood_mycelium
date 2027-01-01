@@ -193,14 +193,33 @@ test "keys are made again in time, and no packet is lost by it" {
     }
 }
 
-test "without an answer it tries each second, and stops" {
+test "without an answer the same message goes again, soon and then each second, later a new one, and it stops" {
     provide { Crypto } {
         let x = two()
         let first = say_a(mut x, "is there somebody", 1000)
-        let n: u64 = 1
-        for i in 1..400 { if x.ta.tick(x.a, false, x.wall, 1000 + i.to_i64() * 100) is .Some(m) { n += 1; assert m != first } }
-        assert n == 20 && !x.ta.is_trying()
+        let (times, same): (Vec<i64>, u64) = ([], 0)
+        for i in 1..400 { let now = 1000 + i.to_i64() * 100; if x.ta.tick(x.a, false, x.wall, now) is .Some(m) { times.push(now - 1000); if m == first { same += 1; assert now <= 1000 + SAME_FOR } } }
+        assert times.slice(0, 8) == [300, 600, 900, 1200, 1500, 1800, 2100, 3100] && same >= 8
+        assert times.len() == 19 && !x.ta.is_trying()
         assert up(mut x, "again", 60000) == "again"
+        ends(mut x)
+    }
+}
+
+test "an answer that takes three seconds still fits, and one that got lost is said again" {
+    provide { Crypto } {
+        let x = two()
+        let first = say_a(mut x, "far", 1000)
+        let again: Vec<Vec<u8>> = []
+        for i in 1..30 { if x.ta.tick(x.a, false, x.wall, 1000 + i.to_i64() * 100) is .Some(m) { again.push(m) } }
+        // The first answer gets lost. Each repeat gets the same one, and no other keys.
+        let answer = sends(to_b(mut x, first, 2500))
+        assert answer.len() == 1
+        for m in again { assert m == first && sends(to_b(mut x, m, 2600)) == answer }
+        let out = sends(to_a(mut x, answer[0], 4000))
+        assert out.len() == 1 && text(to_b(mut x, out[0], 5500)) == "far"
+        // Once the keys are used, the message of before is refused as always.
+        assert to_b(mut x, first, 5600) is .No
         ends(mut x)
     }
 }

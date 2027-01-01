@@ -1,0 +1,165 @@
+/// What a program does with the network. It makes the state and the bells (`no_state`, `new_bells`), provides `Node.Live` with them, calls `Node.become`
+/// with its secret and `Node.switch` with settings, and lets one task run `run`. All its threads may send and read.
+///
+///   fast: `dash(to, packet)` and `Node.take_raw(kind)`. Once and at once, at most RAW_MOST bytes, the first is from 0x40 to 0x4f and not LETTER.
+///   sure: `ask`, `tell`, `next_letter`, `reply`. Up to 16 MiB, on a topic, sent again until it is there.
+///
+/// Whom a packet or a message is for is an address, such as `64a1:...`. It belongs to the keys of that edge, so nobody else can have it.
+namespace mycelium
+
+pub const RAW_MOST: u64 = supernode_net.APP_MOST
+/// So long who waits sleeps before it looks whether it has to stop.
+priv const LOOK_NS: u64 = 200000000
+
+/// Why a message did not get there, or got no answer.
+pub enum Lost {
+    /// It is off.
+    Off,
+    /// This is not an address of the network.
+    Nobody { to: str },
+    /// It is for this edge itself.
+    Ourselves,
+    /// It has more than 16 MiB.
+    TooLarge,
+    /// Too many wait for an answer already.
+    TooMany,
+    /// No answer came in time.
+    Late,
+}
+
+pub shareable service Node {
+    /// Takes this secret of 32 bytes. `false`: it is none. Without it it cannot be switched on.
+    fn become(seed: Vec<u8>) -> bool
+    /// On with these settings, or off. Gives what is wrong, if anything.
+    fn switch(s: Option<Settings>) -> str
+    fn who() -> Option<edge_seal.Address>
+    /// The secret, for a program that also uses it for something else.
+    fn seed() -> Option<Vec<u8>>
+    fn view() -> View
+    fn traffic() -> Traffic
+    fn dash(to: edge_seal.Address, packet: [u8]) -> bool
+    fn take_raw(kind: u8) -> Vec<supernode_net.AppPacket>
+    /// Whether a packet to this one goes at once, and whether straight.
+    fn reaches(who: edge_seal.Address) -> (bool, bool)
+    fn fate(id: u64, who: edge_seal.Address) -> Option<Fate>
+    // For the functions of this file.
+    fn poller() -> i32
+    fn turn(events: Vec<u64>) -> i64
+    fn post(who: edge_seal.Address, topic: str, payload: Vec<u8>, t: Terms) -> Option<(u64, u64)>
+    fn hang(bell: u64, ns: u64) -> bool
+    fn finish(bell: u64) -> Option<Vec<u8>>
+    fn answer(id: u64, who: edge_seal.Address, payload: Vec<u8>) -> bool
+    fn take(topic: str, sit: bool) -> Taken
+    fn stand(topic: str, bell: u64)
+}
+
+/// A state that is nobody yet: `Node.become` gives it a key.
+pub fn no_state() -> State needs { edge_seal.Crypto, node_program.Udp } { new_state(node_program.table_key(), node_program.Udp.us()) }
+pub fn new_bells() -> Vec<std.sync.Semaphore> { [std.sync.Semaphore.new(0) for _ in 0..BELLS] }
+priv fn ring_all(mut a: State, bells: Vec<std.sync.Semaphore>) needs { node_program.Udp } { for b in rings(mut a) { if b < BELLS { bells[b].release(1) } else { node_program.Udp.ring((b - SOCKET_BELL).to_i32()) } } }
+
+pub layer Node.Live(state: std.sync.Mutex<State>, bells: Vec<std.sync.Semaphore>): Node needs { edge_seal.Crypto, node_program.Udp } {
+    fn become(seed: Vec<u8>) -> bool { state.with { mut a => let r = become(mut a, seed); ring_all(mut a, bells); r } }
+    fn switch(s: Option<Settings>) -> str { state.with { mut a => if s is .Some(x) { turn_on(mut a, x) } else { turn_off(mut a) }; ring_all(mut a, bells); a.trouble.clone() } }
+    fn who() -> Option<edge_seal.Address> { state.with { mut a => if a.on { Option.Some(a.me[0].public.address) } else { Option.None } } }
+    fn seed() -> Option<Vec<u8>> { state.with { mut a => if a.me.is_empty() { Option.None } else { Option.Some(a.seed.clone()) } } }
+    fn view() -> View { state.with { mut a => view_of(a) } }
+    fn traffic() -> Traffic { state.with { mut a => traffic_of(a) } }
+    fn dash(to: edge_seal.Address, packet: [u8]) -> bool { state.with { mut a => send_raw(mut a, to, packet) } }
+    fn take_raw(kind: u8) -> Vec<supernode_net.AppPacket> { state.with { mut a => take_raw(mut a, kind) } }
+    fn reaches(who: edge_seal.Address) -> (bool, bool) { state.with { mut a => is_reached(a, who) } }
+    fn fate(id: u64, who: edge_seal.Address) -> Option<Fate> { let (now, wall) = (node_program.Udp.us(), node_program.Udp.wall() / 1000000000); state.with { mut a => fate_of(a.c, LetterKey { id, who }, now, wall) } }
+    fn poller() -> i32 { state.with { mut a => a.poll } }
+    fn turn(events: Vec<u64>) -> i64 { state.with { mut a => let ms = turn(mut a, events); ring_all(mut a, bells); ms } }
+    fn post(who: edge_seal.Address, topic: str, payload: Vec<u8>, t: Terms) -> Option<(u64, u64)> { state.with { mut a => let r = post(mut a, who, topic, payload, t); ring_all(mut a, bells); r } }
+    fn hang(bell: u64, ns: u64) -> bool { bells[bell].acquire_timeout(1, std.time.nanos(ns)) }
+    fn finish(bell: u64) -> Option<Vec<u8>> { state.with { mut a => if bell < BELLS { while bells[bell].try_acquire_one() {} }; finish_bell(mut a, bell) } }
+    fn answer(id: u64, who: edge_seal.Address, payload: Vec<u8>) -> bool { state.with { mut a => let r = answer(mut a, id, who, payload); ring_all(mut a, bells); r } }
+    fn take(topic: str, sit: bool) -> Taken { state.with { mut a => take(mut a, topic, sit) } }
+    fn stand(topic: str, bell: u64) { state.with { mut a => while bells[bell].try_acquire_one() {}; stand(mut a, topic, bell) } }
+}
+
+// Who somebody is.
+
+/// An address of the network, as people write it.
+pub fn address_in(text: str) -> Option<edge_seal.Address> { node_program.address_in(text.trim()) }
+/// The address that belongs to a secret.
+pub fn address_of(seed: [u8]) -> Option<edge_seal.Address> needs { edge_seal.Crypto } { if edge_seal.identity_of(seed) is .Some(i) { .Some(i.public.address) } else { .None } }
+pub fn letter_id(id: u64) -> str { std.text.fmt_hex_u64(id, 16) }
+pub fn id_in(text: str) -> Option<u64> { (try std.num.parse_u64_radix(text, 16)).ok() }
+
+// Sending.
+
+priv fn hand_over(to: edge_seal.Address, topic: str, payload: [u8], t: Terms) -> (u64, u64) needs { Node } fails { Lost } {
+    if payload.len > LETTER_MOST { fail .TooLarge }
+    let .Some(me) = Node.who() else { fail .Off }
+    if me == to { fail .Ourselves }
+    Node.post(to, topic, payload.to_vec(), t) ?? fail .TooMany
+}
+priv fn us(secs: u64) -> i64 { std.num.min(secs, 86400).to_i64() * SEC }
+
+/// The answer that belongs to a bell, or `.None` when it did not come in time.
+priv fn wait_at(bell: u64, secs: u64) -> Option<Vec<u8>> needs { Node, std.sys.Clock } {
+    let end = std.sys.Clock.now() + secs * 1000000000
+    loop {
+        let at = std.sys.Clock.now()
+        if at >= end || Node.hang(bell, std.num.min(LOOK_NS, end - at)) || std.tasks.scope_cancelled() { break }
+    }
+    Node.finish(bell)
+}
+
+/// Sends a message on a topic and waits for its answer.
+pub fn ask(to: edge_seal.Address, topic: str, payload: [u8], wait_secs: u64) -> Vec<u8> needs { Node, std.sys.Clock } fails { Lost } {
+    let secs = std.num.max(wait_secs, 1)
+    let (_, bell) = hand_over(to, topic, payload, Terms { for_us: us(secs), wait: us(secs) })?
+    wait_at(bell, secs) ?? fail .Late
+}
+/// Sends a message for which no answer is awaited, and tries that for so long. Gives its number.
+pub fn tell(to: edge_seal.Address, topic: str, payload: [u8], for_secs: u64) -> u64 needs { Node } fails { Lost } { hand_over(to, topic, payload, Terms { for_us: us(for_secs) })?.0 }
+/// Sends a message that can be asked for later: its number, and the answer when one was awaited and came.
+pub fn send_tracked(to: edge_seal.Address, topic: str, payload: [u8], for_secs: u64, wait_secs: u64) -> (u64, Option<Vec<u8>>) needs { Node, std.sys.Clock } fails { Lost } {
+    let (id, bell) = hand_over(to, topic, payload, Terms { for_us: us(std.num.max(for_secs, wait_secs)), wait: us(wait_secs), track: true })?
+    (id, if wait_secs == 0 { .None } else { wait_at(bell, wait_secs) })
+}
+/// Sends a message, and gives a socket that can be read when its answer is there. `take_answer` takes it and closes the socket.
+pub fn ask_later(to: edge_seal.Address, topic: str, payload: [u8], secs: u64) -> i32 needs { Node } fails { Lost } { (hand_over(to, topic, payload, Terms { for_us: us(secs), wait: us(secs), socket: true })?.1 - SOCKET_BELL).to_i32() }
+pub fn take_answer(socket: i32) -> Option<Vec<u8>> needs { Node } { Node.finish(SOCKET_BELL + socket.to_u64()) }
+
+// Receiving.
+
+/// The next message on a topic, or `.None` when none came in that time.
+pub fn next_letter(topic: str, wait_secs: u64) -> Option<Arrived> needs { Node, std.sys.Clock } fails { Lost } {
+    let end = std.sys.Clock.now() + wait_secs * 1000000000
+    loop {
+        let at = std.sys.Clock.now()
+        match Node.take(topic, at < end) {
+            .Off => fail .Off,
+            .Nothing => { if at >= end { return .None }; std.sys.Clock.sleep(std.time.millis(20)) }
+            .Got { letter } => return .Some(letter),
+            .Sit { bell } => {
+                let _ = Node.hang(bell, std.num.min(LOOK_NS, end - at))
+                Node.stand(topic, bell)
+                if std.tasks.scope_cancelled() { return .None }
+            }
+        }
+    }
+}
+/// Answers a message. That the other one gets it is not known here.
+pub fn reply(id: u64, to: edge_seal.Address, payload: [u8]) needs { Node } fails { Lost } { if !Node.answer(id, to, payload.to_vec()) { fail .Off } }
+
+/// The task of the network: does what comes and what time brings, until it is cancelled.
+pub fn run() needs { Node, node_program.Udp, std.tasks.Tasks } {
+    scope {
+        let until = std.tasks.scope_token()
+        let room: Vec<u8> = Vec.filled(512, 0u8)
+        let ms: i64 = 0
+        while !until.is_cancelled() {
+            let poll = Node.poller()
+            if poll < 0 { if until.wait_timeout(50000000) { break }; continue }
+            let n = node_program.Udp.wait(poll, mut room, std.num.min(ms, 100).to_i32())
+            // It was turned off or on in between.
+            if n < 0 { let _ = until.wait_timeout(10000000); continue }
+            ms = Node.turn([std.bytes.load_u64_le(room, i * 8) for i in 0..n.to_u64()])
+        }
+    }
+}

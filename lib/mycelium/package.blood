@@ -1,0 +1,13 @@
+/// The network for a program: one edge inside it, that all its threads use. Packets that go once and at once, for sound and pictures; messages of
+/// any size that are sent until they are there, with answers; over the own network straight, and else over supernodes.
+/// It is this network only, version `edge_seal.VERSION`: there is no TCP or QUIC between nodes, and nothing of Mycelium with `400::/7`.
+Package {
+    name: "mycelium"
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "edge_seal", source: .Path { path: "../edge_seal" }, allow_ffi: true },
+        Dep { name: "fast_relay", source: .Path { path: "../fast_relay" }, allow_ffi: true },
+        Dep { name: "supernode_net", source: .Path { path: "../supernode_net" }, allow_ffi: true },
+        Dep { name: "node_program", source: .Path { path: "../node_program" }, caps: [.Net], allow_ffi: true },
+    ]
+}

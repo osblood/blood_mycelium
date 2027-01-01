@@ -1,0 +1,69 @@
+/// The library as a program uses it: `run` in a task of its own, and other threads that ask, answer, and send at once.
+namespace mycelium
+
+/// The line, and at its other end a program that answers each message with the same and one byte more, and each packet with one of another kind.
+priv struct OtherEnd { priv l: Line, priv b: State, priv room: Vec<u8> }
+priv fn turn_other(mut o: OtherEnd) needs { edge_seal.Crypto, node_program.Udp } {
+    line_work(mut o.l)
+    step(mut o.b, mut o.room)
+    while take(mut o.b, "t", false) is .Got { letter } { let back = letter.payload.clone(); back.push(33); let _ = answer(mut o.b, letter.id, letter.r#from, back) }
+    for p in take_raw(mut o.b, 0x41) { let _ = send_raw(mut o.b, p.r#from, [0x42u8, p.bytes[1]]) }
+}
+
+/// The one who asks, while its network runs.
+priv fn asks(to: edge_seal.Address, nobody: edge_seal.Address) needs { Node, node_program.Udp, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let net = fork { run() }
+        // Four threads at the same time, each with questions of its own.
+        let (q0, q1, q2, q3) = (fork { questions(to, 0) }, fork { questions(to, 1) }, fork { questions(to, 2) }, fork { questions(to, 3) })
+        assert std.tasks.Task.join_ok(move q0) + std.tasks.Task.join_ok(move q1) + std.tasks.Task.join_ok(move q2) + std.tasks.Task.join_ok(move q3) == 40
+        assert Node.reaches(to).0
+        let back: u64 = 0
+        for i in 0u8..50 { assert Node.dash(to, [0x41u8, i]); std.sys.Clock.sleep(std.time.millis(10)) }
+        for _ in 0..200 { back += Node.take_raw(0x42).len(); if back == 50 { break }; std.sys.Clock.sleep(std.time.millis(10)) }
+        assert back == 50
+        let t0 = micros()
+        assert (try ask(nobody, "t", [1u8], 1)) is .Err(_) && micros() - t0 < 1500000
+        std.tasks.Task.cancel(move net)
+    }
+}
+priv fn questions(to: edge_seal.Address, n: u64) -> u64 needs { Node, std.sys.Clock } {
+    let good: u64 = 0
+    for i in 0u64..10 {
+        let q = sample(1 + i * 400 + n * 50)
+        let want = q.clone()
+        want.push(33)
+        if (try ask(to, "t", q, 10)) is .Ok(r) && r == want { good += 1 }
+    }
+    good
+}
+
+priv fn beside(a: view std.sync.Mutex<State>, o: view std.sync.Mutex<OtherEnd>) needs { edge_seal.Crypto, node_program.Udp, std.sys.Clock, std.tasks.Tasks } {
+    let (one, to) = o.with { mut x => (far_only(x.l), at(x.b)) }
+    let (nobody, me) = (at(person(86)), at(person(84)))
+    provide { Node.Live(a, new_bells()) } {
+        assert (try ask(to, "t", [1u8], 1)) is .Err(.Off)
+        assert Node.become(seeds(84)) && Node.switch(.Some(one)) == ""
+        assert (try ask(me, "t", [1u8], 1)) is .Err(.Ourselves)
+        scope {
+            let other = fork { while (try std.tasks.sleep(std.time.millis(1))) is .Ok(_) { o.with { mut x => turn_other(mut x) } } }
+            asks(to, nobody)
+            std.tasks.Task.cancel(move other)
+        }
+        assert Node.view().version == edge_seal.VERSION && Node.switch(.None) == ""
+    }
+}
+
+test "four threads ask at once, others send and read packets, and who is not there gives no answer" {
+    provide { edge_seal.Crypto, node_program.Udp, std.sys.Host, std.tasks.PoolTasks } {
+        let (l, b) = (line(83, 9), person(85))
+        l.ms = 10
+        turn_on(mut b, far_only(l))
+        let (a, o) = (std.sync.Mutex.new(no_state()), std.sync.Mutex.new(OtherEnd { l: move l, b: move b, room: Vec.filled(512, 0u8) }))
+        beside(a, o)
+        let _ = std.sync.Mutex.into_inner(move a)
+        let end = std.sync.Mutex.into_inner(move o)
+        turn_off(mut end.b)
+        line_end(mut end.l)
+    }
+}

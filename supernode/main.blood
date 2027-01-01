@@ -44,7 +44,7 @@ priv fn listen(server: rpcbin.Server, owner: Vec<u8>, watch: std.sys.SignalWatch
 }
 /// The loop beside the server, and its end after that.
 priv fn run(server: rpcbin.Server, owner: Vec<u8>, me: edge_seal.Identity, board: std.sync.Mutex<Board>, watch: std.sys.SignalWatcher) -> u8
-    needs { std.os.Libc, Desk, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, Desk, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     scope {
         let t = fork { turn(me, board) }
@@ -54,12 +54,12 @@ priv fn run(server: rpcbin.Server, owner: Vec<u8>, me: edge_seal.Identity, board
     }
 }
 priv fn live(server: rpcbin.Server, folder: str, owner: Vec<u8>, me: edge_seal.Identity, board: view std.sync.Mutex<Board>, watch: std.sys.SignalWatcher) -> u8
-    needs { std.os.Libc, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     provide { Desk.On(folder, board) } { run(server, owner, me, board, watch) }
 }
 priv fn attend(server: rpcbin.Server, folder: str) -> u8
-    needs { std.os.Libc, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { rpcbin.Fault, std.sys.IoError }
 {
     // Before the first task: a thread that is there already would not hold the signal back.
@@ -76,7 +76,7 @@ priv fn attend(server: rpcbin.Server, folder: str) -> u8
 }
 /// `--server`: until it is told to stop.
 priv fn serve(about: command_line.About) -> u8
-    needs { std.os.Libc, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks }
+    needs { std.os.Libc, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks }
 {
     let name = about.name.clone()
     let folder = node_program.folder_of(name)
@@ -93,7 +93,7 @@ pub fn main() -> u8 {
         let about = about(provide { Inside } { carried() })
         // First the standard commands: none of them makes a file.
         if command_line.standard(about, args) is .Some(code) { return code }
-        if args == ["--server"] { return provide { std.sys.Signals.Live, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires } { serve(about) } }
+        if args == ["--server"] { return provide { std.sys.Signals.Live, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp } { serve(about) } }
         if !args.is_empty() && args[0] == "cable" { return provide { std.sys.Signals.Live, fast_relay.Kernel } { cable(about.name, args) } }
         call(about.name, args)
     }
