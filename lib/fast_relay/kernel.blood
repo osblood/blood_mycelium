@@ -6,7 +6,8 @@ pub shareable extern service Kernel {
     priv fn close(h: i64) = "relay_close"
     priv fn attach(h: i64, name: [u8], only_pass: i32) -> i32 = "relay_attach"
     priv fn near(h: i64, who: [u8], place: u32, hop: [u8]) -> i32 = "relay_near"
-    priv fn super_(h: i64, number: u32, hop: [u8]) -> i32 = "relay_super"
+    /// `over` -1: straight.
+    priv fn super_(h: i64, number: u32, over: i32, links: i32, hop: [u8]) -> i32 = "relay_super"
     priv fn home(h: i64, who: [u8], number: i32) -> i32 = "relay_home"
     priv fn counts(h: i64, mut out: [u8]) -> i32 = "relay_counts"
     priv fn try_(h: i64, packet: [u8], index: i32, repeat: i32, mut out: [u8]) -> i64 = "relay_try"
@@ -38,8 +39,8 @@ pub fn Relay.to_kernel(mut r: Relay, h: i64) -> u64 needs { Kernel } {
         let e = match c {
             .Near { who, place, hop } => Kernel.near(h, address(who), place, usable(hop)),
             .Far { who, place } => Kernel.near(h, address(who), place, []),
-            .Super { number, hop } => Kernel.super_(h, number, usable(hop)),
-            .NoSuper { number } => Kernel.super_(h, number, []),
+            .Super { number, hop, over } => Kernel.super_(h, number, if over is .Some(w) { w.next.to_i32() } else { -1 }, if over is .Some(w) { w.links.to_i32() } else { 0 }, usable(hop)),
+            .NoSuper { number } => Kernel.super_(h, number, -1, 0, []),
             .Home { who, number } => Kernel.home(h, address(who), number.to_i32()),
             .NoHome { who } => Kernel.home(h, address(who), -1),
         }

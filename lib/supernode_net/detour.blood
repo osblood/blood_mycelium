@@ -1,0 +1,257 @@
+/// When two supernodes do not reach each other, because a part of the internet is broken, or when the straight way is slow: what one has for
+/// the other goes over one or two others. So at most four supernodes are on the way from edge to edge.
+///
+/// Nobody tells all others what is broken or slow. Only one that misses a way asks for it: some others, at random, "do you reach these?" Who does not
+/// reach it straight, but knows a way, says over whom; that one is asked next. So the few that still reach both sides are known to all soon.
+///
+/// For faster ways each asks one other each second, at random, how far it is over that one to some 150 others. Most ways of the internet are
+/// the shortest already, so this may take its time; the price is the same with ten supernodes and with ten thousand.
+///
+/// What two that do not reach each other have to say goes the same way, and stays sealed between the two: who carries it cannot read or change it.
+namespace supernode_net
+
+/// How a supernode stands with the straight way to another one, and what it has instead.
+priv struct Road {
+    /// Times in ms: when it was made, when we last heard the other one straight, when we last asked it to answer, and since when it is good again.
+    since: i64, heard: i64 = 0, asked: i64 = 0, good: i64 = 0,
+    /// It hears us straight. And: there is no straight way now.
+    hears: bool = false, broken: bool = false,
+    /// There is a straight way, and the one over `over` is clearly faster.
+    faster: bool = false,
+    /// There and back, straight, in ms; 0: not known. With that, the time it sent last, and when that came.
+    ms: u32 = 0, stamp: u32 = 0, stamp_at: i64 = 0,
+    /// The next one on the way there, how many links it has in all, its time there and back, and when that one last said that it is good.
+    over: u32 = NOBODY, links: u8 = 0, over_ms: u32 = 0, over_at: i64 = 0, over_asked: i64 = 0,
+    /// When others are asked again, how often that was done, and who seems to know a better way.
+    look: i64 = 0, tries: u32 = 0, hint: u32 = NOBODY,
+}
+priv const NOBODY: u32 = 0xffffffff
+/// So much longer than the time between two beats may it be silent: then it is asked, and after the second one the way is broken.
+priv const DOUBT_AFTER: i64 = 500
+priv const BROKEN_AFTER: i64 = 1400
+priv const DOUBT_EVERY: i64 = 250
+/// A straight way that came back has to be good for so long before it is used, when there is another way.
+priv const GOOD_FOR: i64 = 3000
+/// Links in a way from supernode to supernode, and so many others are asked for one at a time.
+priv const MOST_LINKS: u8 = 3
+priv const HELPERS: u64 = 8
+/// So many are asked for in each second, to find faster ways.
+priv const FASTER_IDS: u64 = 150
+/// The one over whom we go has to say each second that it still reaches it.
+priv const SURE_FOR: i64 = 3500
+priv const IDS_IN_ONE: u64 = 150
+priv const WAITERS: u64 = 64
+priv const NO_TIME: u32 = 300
+/// One that is not sure of its own straight way says that it is long: who has another one takes that, and who has not keeps this.
+priv const IN_DOUBT: u32 = 10000
+
+/// Between two beats, in ms. With more than 2,000 others it takes longer, so that there are never more than 2,000 in a second.
+priv fn beat_every(s: Super) -> i64 { std.num.clamp(s.others.len().to_i64() / 2, 1000, 5000) }
+priv fn Road.silent(r: Road, now: i64) -> i64 { now - std.num.max(r.heard, r.since) }
+/// Whether we heard it straight, not long ago. It is told that in each beat.
+priv fn road_hears(r: Road, now: i64, every: i64) -> bool { r.heard != 0 && now - r.heard <= every + BROKEN_AFTER }
+/// Another way is clearly faster than this time; and so much so that it does not go to and fro when times differ a little.
+priv fn is_gain(ms: u32, than: u32) -> bool { ms + 5 < than && 5 * ms < 4 * than }
+/// What goes to it goes over another one now.
+priv fn is_over(r: Road) -> bool { r.over != NOBODY && (r.broken || r.faster) }
+priv fn is_doubtful(r: Road, now: i64, every: i64) -> bool { r.broken || r.silent(now) > every + DOUBT_AFTER }
+/// Others were asked for it twice, and nobody has a way.
+priv fn is_lost(r: Road) -> bool { r.broken && r.over == NOBODY && r.tries > 2 }
+/// It can carry for others, or answer them.
+priv fn is_straight(s: Super, i: u64) -> bool { !s.others[i].road.broken && s.others[i].talk.is_up(s.now) }
+
+/// These clocks start at 0 again after some weeks.
+@overflow(wrap) priv fn time_since(now: u32, echo: u32, held: u32) -> u32 { now - echo - held }
+/// Something came straight from it, and it proved to be from it.
+priv fn road_heard(mut s: Super, i: u64) { s.others[i].road.heard = s.now }
+/// What a beat says of the road. `stamp`: when it was sent, by the clock of the other one. `echo`: our last one, which it had for `held` ms.
+priv fn road_beat(mut s: Super, i: u64, straight: bool, hears: bool, stamp: u32, echo: u32, held: u32) {
+    let r = s.others[i].road
+    // It heard us before and does not now: one direction is broken, and only the other side can see that.
+    if r.hears && !hears && !r.broken { road_breaks(mut s, i); r = s.others[i].road }
+    r.hears = hears
+    if straight {
+        let now = (s.now & 0xffffffff).to_u32()
+        if echo != 0 && held < 60000 {
+            let ms = time_since(now, echo, held)
+            if ms < 60000 { r.ms = std.num.max(if r.ms == 0 { ms } else { (3 * r.ms + ms) / 4 }, 1) }
+        }
+        r.stamp = stamp
+        r.stamp_at = s.now
+    }
+    s.others[i].road = r
+}
+priv fn road_breaks(mut s: Super, i: u64) {
+    s.others[i].road.broken = true
+    s.others[i].road.good = 0
+    s.others[i].road.tries = 0
+    s.others[i].road.look = s.now
+    road_tell(mut s, i)
+    // What goes over this one needs another way too.
+    let n = s.others[i].known.number
+    for k in 0..s.others.len() { if s.others[k].road.over == n { road_lost(mut s, k) } }
+}
+priv fn road_lost(mut s: Super, i: u64) {
+    s.others[i].road.over = NOBODY
+    s.others[i].road.faster = false
+    s.others[i].road.look = s.now
+    s.others[i].road.tries = 0
+    road_tell(mut s, i)
+}
+/// The relay has to know over whom it goes. Without any way packets are sent straight, for that may be good again at any time.
+priv fn road_tell(mut s: Super, i: u64) {
+    let r = s.others[i].road
+    let n = s.others[i].known.number
+    s.relay.set_over(n, if is_over(r) { .Some(fast_relay.Over { next: r.over, links: r.links }) } else { .None })
+}
+
+/// There is a way to it again: who waited for that is told.
+priv fn road_is_there(mut s: Super, i: u64) { let n = s.others[i].known.number; for w in std.mem.take(mut s.others[i].waits) { s.news.push((w, n)) } }
+/// There is one more that can help, so all that have no way are asked for at once.
+priv fn road_helper(mut s: Super) { for k in 0..s.others.len() { if s.others[k].road.broken && s.others[k].road.over == NOBODY { s.others[k].road.look = s.now } } }
+/// What is to be told to those who waited: to whom, and of which. In the form of a question, as if they asked now.
+priv fn road_news(mut s: Super) -> Vec<(u32, Vec<u8>)> {
+    if s.news.is_empty() { return [] }
+    let (all, out): (Map<u32, Vec<u32>>, Vec<(u32, Vec<u8>)>) = (Map.new(), [])
+    for (whom, what) in std.mem.take(mut s.news) { ask_for(mut all, whom, what) }
+    for (whom, what) in all.entries() { for t in where_texts(what) { out.push((whom, t.clone())) } }
+    out
+}
+/// What is due for one other supernode. `knock`: this often a broken way is tried. True when it has to be asked now whether it is there.
+priv fn road_tick(mut s: Super, i: u64, every: i64, knock: i64) -> bool {
+    let (r, now) = (s.others[i].road, s.now)
+    let silent = r.silent(now)
+    if r.broken {
+        if silent > knock + DOUBT_AFTER || !r.hears { s.others[i].road.good = 0 }
+        else if r.over == NOBODY || r.good != 0 && now - r.good >= GOOD_FOR { s.others[i].road.broken = false; s.others[i].road.over = NOBODY; s.others[i].road.faster = false; s.others[i].road.hint = NOBODY; road_tell(mut s, i); road_is_there(mut s, i); road_helper(mut s) }
+        else if r.good == 0 { s.others[i].road.good = now }
+        return false
+    }
+    if silent <= every + DOUBT_AFTER {
+        // Found while it was in doubt, and not needed. One that is faster stays until it is not.
+        if r.over != NOBODY && (!r.faster || r.over_ms + 2 > r.ms || now - r.over_at > SURE_FOR) { s.others[i].road.over = NOBODY; s.others[i].road.faster = false; road_tell(mut s, i) }
+        s.others[i].road.tries = 0
+        s.others[i].road.look = 0
+        return false
+    }
+    if silent > every + BROKEN_AFTER { road_breaks(mut s, i); return false }
+    if now - r.asked < DOUBT_EVERY { return false }
+    s.others[i].road.asked = now
+    true
+}
+/// Asks for ways where one is missing, and whether those that we use are still good. To whom, and for which.
+priv fn road_questions(mut s: Super, every: i64) -> Map<u32, Vec<u32>> {
+    let (now, out, seek): (i64, Map<u32, Vec<u32>>, Vec<u32>) = (s.now, Map.new(), [])
+    for i in 0..s.others.len() {
+        let r = s.others[i].road
+        let doubt = is_doubtful(r, now, every)
+        if !doubt && r.over == NOBODY && r.hint == NOBODY { continue }
+        let n = s.others[i].known.number
+        if r.over != NOBODY {
+            if now - r.over_at > SURE_FOR { road_lost(mut s, i); r = s.others[i].road } else if now - r.over_asked >= if now - r.over_at < 1500 { 1000 } else { 300 } { s.others[i].road.over_asked = now; ask_for(mut out, r.over, n) }
+        }
+        if r.hint != NOBODY { s.others[i].road.hint = NOBODY; if r.hint != r.over { if s.other_at.get_cloned(r.hint) is .Some(k) { if is_straight(s, k) { ask_for(mut out, r.hint, n) } } } }
+        if doubt && now >= r.look {
+            seek.push(n)
+            let t = r.tries
+            // One that is really gone is asked for less and less.
+            let wait: i64 = if t < 4 { 1000 } else if r.over != NOBODY { 15000 } else { 1000 << std.num.min(t - 3, 5).to_i64() }
+            s.others[i].road.tries = t + 1
+            s.others[i].road.look = now + std.num.min(wait, 30000)
+        }
+    }
+    faster_questions(mut s, mut out, every)
+    if seek.is_empty() { return out }
+    let good: Vec<u32> = []
+    for i in 0..s.others.len() { if is_straight(s, i) && !is_doubtful(s.others[i].road, now, every) { good.push(s.others[i].known.number) } }
+    for _ in 0..HELPERS {
+        if good.is_empty() { break }
+        let h = good.swap_remove(s.dice.below(good.len())) ?? NOBODY
+        for n in seek { ask_for(mut out, h, n) }
+    }
+    out
+}
+/// One other, at random, for the next ones on the list. With only a few others, some of them in one second: then all is known in half a minute.
+priv fn faster_questions(mut s: Super, mut out: Map<u32, Vec<u32>>, every: i64) {
+    let count = s.others.len()
+    if s.now - s.sought < 1000 || count < 2 { return () }
+    s.sought = s.now
+    let h = s.dice.below(count)
+    if !is_straight(s, h) || is_doubtful(s.others[h].road, s.now, every) || s.others[h].road.ms == 0 { return () }
+    let (helper, near) = (s.others[h].known.number, s.others[h].road.ms)
+    for _ in 0..std.num.min(count, FASTER_IDS) {
+        s.sought_at = (s.sought_at + 1) % count
+        let r = s.others[s.sought_at].road
+        // One that is further than the other one itself cannot be reached faster over that.
+        if s.sought_at != h && !r.broken && r.over != helper && is_gain(near, if r.faster { r.over_ms } else { r.ms }) { ask_for(mut out, helper, s.others[s.sought_at].known.number) }
+    }
+}
+priv fn ask_for(mut all: Map<u32, Vec<u32>>, whom: u32, what: u32) {
+    let there = all.modify(whom) { mut v => if !v.contains(what) { v.push(what) } }
+    if !there { let _ = all.insert(whom, [what]) }
+}
+priv fn where_texts(ids: [u32]) -> Vec<Vec<u8>> {
+    let (out, at): (Vec<Vec<u8>>, u64) = ([], 0)
+    while at < ids.len {
+        let b = std.bytes.Bytes.with_capacity(1 + 2 * IDS_IN_ONE)
+        b.push_byte(WHERE)
+        for k in at..std.num.min(at + IDS_IN_ONE, ids.len) { b.push_u16_be(ids[k].to_u16()) }
+        out.push(std.bytes.Bytes.into_vec(move b))
+        at += IDS_IN_ONE
+    }
+    out
+}
+/// For each that another one asks for: how many links we need to it, the next one there, and the time there and back. 0 links: not over us.
+priv fn ways_text(mut s: Super, asker: u32, text: [u8], every: i64) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(1 + 7 * (text.len / 2))
+    b.push_byte(WAYS)
+    for k in 0..(text.len - 1) / 2 {
+        let n = std.bytes.load_u16_be(text, 1 + 2 * k)
+        let (links, next, ms): (u8, u32, u32) = (0, 0, 0)
+        if s.other_at.get_cloned(n.to_u32()) is .Some(i) {
+            let r = s.others[i].road
+            if r.faster && r.over != NOBODY && r.over != asker && r.links < MOST_LINKS && is_straight(s, i) { links = r.links; next = r.over; ms = r.over_ms }
+            else if is_straight(s, i) { links = 1; next = n.to_u32(); ms = (if r.ms == 0 { NO_TIME } else { r.ms }) + if is_doubtful(r, s.now, every) { IN_DOUBT } else { 0 } }
+            else if r.broken && r.over != NOBODY && r.over != asker && r.links < MOST_LINKS { links = r.links; next = r.over; ms = r.over_ms }
+            if links == 0 && asker != n.to_u32() && s.others[i].waits.len() < WAITERS && !s.others[i].waits.contains(asker) { s.others[i].waits.push(asker) }
+        }
+        b.push_u16_be(n)
+        b.push_byte(links)
+        b.push_u16_be(next.to_u16())
+        b.push_u16_be(std.num.min(ms, 65535).to_u16())
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+/// What one that was asked said. `i`: who.
+priv fn road_ways(mut s: Super, i: u64, text: [u8], every: i64) {
+    let (helper, there) = (s.others[i].known.number, if s.others[i].road.ms == 0 { NO_TIME } else { s.others[i].road.ms })
+    if s.others[i].road.broken { return () }
+    for k in 0..(text.len - 1) / 7 {
+        let at = 1 + 7 * k
+        let (n, links, next, ms) = (std.bytes.load_u16_be(text, at).to_u32(), text[at + 2], std.bytes.load_u16_be(text, at + 3).to_u32(), std.bytes.load_u16_be(text, at + 5).to_u32() + there)
+        let .Some(o) = s.other_at.get_cloned(n) else { continue }
+        let r = s.others[o].road
+        let doubt = is_doubtful(r, s.now, every)
+        if o == i { continue }
+        if links == 0 || links >= MOST_LINKS || next == s.number { if r.over == helper { road_lost(mut s, o) }; continue }
+        // Without need only for what is clearly faster than straight, and only when we know how far that is.
+        if !doubt && r.over != helper && (r.ms == 0 || s.others[i].road.ms == 0 || !is_gain(ms, r.ms)) { continue }
+        // It goes over somebody itself. Perhaps we reach that one straight.
+        if links > 1 && next != n { s.others[o].road.hint = next }
+        // Another way must be clearly faster, or it would go to and fro; or shorter, and not slower.
+        let better = r.over == NOBODY || is_gain(ms, r.over_ms) || links + 1 < r.links && ms <= r.over_ms
+        if r.over != helper && !better { continue }
+        // Now it can be reached again: what we have to say to it need not wait.
+        let first = r.over == NOBODY && r.broken
+        if first { s.others[o].beat = 0 }
+        if !doubt { s.others[o].road.faster = true }
+        s.others[o].road.over = helper
+        s.others[o].road.links = links + 1
+        s.others[o].road.over_ms = ms
+        s.others[o].road.over_at = s.now
+        road_tell(mut s, o)
+        if first && links + 1 < MOST_LINKS { road_is_there(mut s, o) }
+    }
+}
+/// Something of it came over another one. So there is a way, and that one is worth a question.
+priv fn road_carried(mut s: Super, i: u64, over: u32) { if s.others[i].road.broken && s.others[i].road.over == NOBODY && s.others[i].road.hint == NOBODY { s.others[i].road.hint = over } }

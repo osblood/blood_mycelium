@@ -9,11 +9,19 @@ priv fn call(name: str, args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, 
         code ?? command_line.wrong_command(name)
     } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
 }
+/// How it is reached: `45 ms`, `60 ms over 2, 3 steps (straight 300 ms)`.
+priv fn way_of(k: supernode.SupernodeLink) -> str {
+    if k.steps == 0 { return "-" }
+    let time = if k.ms == 0 { "?" } else { "${k.ms} ms" }
+    let .Some(o) = k.over else { return time }
+    "$time over $o, ${k.steps} steps (${if k.straight_ms == 0 { "straight is broken" } else { "straight ${k.straight_ms} ms" }})"
+}
 /// 0 when nothing is wrong.
 priv fn say_status(s: supernode.Status) -> u8 needs { std.sys.Stdio } {
     node_program.show([["key", s.key.clone()], ["address", s.address.clone()]])
     if s.on {
         node_program.show([["number", "${s.number ?? 0}"], ["port", "${s.port ?? 0}"], ["machines", "${s.edges_here} here, ${s.edges_all} in all"], ["supernodes", "${s.links} of ${s.others} others answer${if s.all_told { "" } else { ", not all know our machines yet" }}"]])
+        if s.detours + s.faster > 0 { node_program.show([["over others", "${s.detours} as the straight way is broken, ${s.faster} as that is faster"]]) }
         for f in s.fast { command_line.say("fast        ${f.name}: ${if !f.on { f.trouble.clone() } else if f.in_driver { "in the driver" } else { "after the driver, which is slower" }}") }
     } else if s.trouble.is_empty() { command_line.say("off") }
     if s.trouble.is_empty() { return 0 }
@@ -27,7 +35,7 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { supernode.SupernodeApi, std.sy
         "status" if n == 1 => return .Some(say_status(supernode.SupernodeApi.status_get()?)),
         "status" if n == 2 && args[1] == "--json" => command_line.say(std.json.encode(supernode.SupernodeApi.status_get()?)),
         "traffic" if n == 2 && args[1] == "--json" => command_line.say(std.json.encode(supernode.SupernodeApi.traffic_get()?)),
-        "supernodes" if n == 1 => node_program.show([["${k.number}", if k.up { "answers" } else { "no answer" }, if k.told { "knows our machines" } else { "-" }, k.endpoint.clone(), k.area.clone()] for k in supernode.SupernodeApi.supernode_list()?]),
+        "supernodes" if n == 1 => node_program.show([["${k.number}", if k.up { "answers" } else { "no answer" }, if k.told { "knows our machines" } else { "-" }, way_of(k), k.endpoint.clone(), k.area.clone()] for k in supernode.SupernodeApi.supernode_list()?]),
         "supernodes" if n == 2 => {
             let all = node_program.list_from(args[1]) catch { node_program.Wrong { why } => fail node_program.wrong(why) }
             return .Some(say_status(supernode.SupernodeApi.supernodes_set([supernode.Supernode { number: k.number, key: k.public.text(), endpoint: k.at.text(), area: k.area.clone() } for k in all])?))

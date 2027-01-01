@@ -14,7 +14,9 @@ pub const COVERED: u64 = 80
 /// Numbers below this are supernodes, and those from here on the places of edges. An edge that has none yet says EDGE.
 pub const SUPERS: u32 = 65536
 pub const EDGE: u32 = 0xffffffff
-pub const HOPS: u8 = 4
+/// A packet passes at most four supernodes: two when all is well, and up to two more between them when a part of the internet is broken.
+pub const MOST_SUPERS: u8 = 4
+pub const HOPS: u8 = MOST_SUPERS + 1
 
 /// From edge to edge over supernodes. The only kind that is passed on, and that has a tag.
 pub const PACKET: u8 = 1

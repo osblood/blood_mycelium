@@ -44,7 +44,7 @@ SEC("xdp") int relay(struct xdp_md *x) {
     if (!c || !c->on || d + 42 + COVERED > (void *)(long)x->data_end || e->h_proto != swap16(ETH_P_IP) || i->ihl != 5 || i->protocol != 17
         || (i->frag_off & swap16(0x3fff)) || u->dest != c->port || l->magic != MAGIC || l->kind != PACKET) return XDP_PASS;
     /* What is covered is opened beside the packet: the program gets it as it came. */
-    u32 from = swap32(l->from); struct edge *s = 0; struct hop *p;
+    u32 from = swap32(l->from), came = from; struct edge *s = 0; struct hop *p;
     if (from < SUPERS) p = lookup(&supers, &from); else { from -= SUPERS; s = lookup(&places, &from); p = s ? &s->hop : 0; }
     if (!p || !p->ip || p->ip != i->saddr || p->port != u->source) return end(BAD_TAG, XDP_DROP);
     struct lane v = *l; u64 *w = (u64 *)&v;
@@ -53,7 +53,7 @@ SEC("xdp") int relay(struct xdp_md *x) {
     if (v.hops < 2) return end(HOPS, XDP_DROP);
     u32 n = 0, *at; struct who dst = { v.dst[0], v.dst[1] }; struct hop *to = 0;
     if (!home_of(c, &dst, &n)) return end(NO_EDGE, XDP_DROP);
-    if (n != c->me) to = lookup(&supers, &n);
+    if (n != c->me) { to = lookup(&supers, &n); if (to && to->over && v.hops >= to->links + 2 && to->over - 1 != came) { n = to->over - 1; to = lookup(&supers, &n); } }
     else if ((at = lookup(&near, &dst))) { u32 k = *at; struct edge *e2 = lookup(&places, &k); if (e2 && e2->who.a == dst.a && e2->who.b == dst.b) to = &e2->hop; }
     if (!to) return end(NO_EDGE, XDP_DROP);
     /* It is reached over IPv6, or the kernel has to ask first who has the next address: the program sends this one. */

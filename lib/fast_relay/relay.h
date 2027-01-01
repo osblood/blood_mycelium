@@ -9,8 +9,9 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; 
 /* Numbers are with the high byte first, addresses as they stand in a packet. The tag has its low byte first. */
 struct lane { u8 magic, kind, hops, zero; u32 from; u64 dst[2], src[2], tag, sealed[4]; };
 struct who { u64 a, b; };
-/* `in` is the key for what comes from it, `out` for what goes to it. `ip` and `port` as in a packet; 0 is nobody, or one without IPv4. */
-struct hop { u32 ip; u16 port, zero; struct who in, out; };
+/* `in` is the key for what comes from it, `out` for what goes to it. `ip` and `port` as in a packet; 0 is nobody, or one without IPv4.
+ * `over`: 0, or 1 and the number of the supernode to which goes what is for this one, and `links` of that way. */
+struct hop { u32 ip; u16 port, over; u64 links; struct who in, out; };
 /* An edge that has a link with us, at its place: `from` in its packets is SUPERS and the number of that. */
 struct edge { struct hop hop; struct who who; };
 /* `k`: the secret with which addresses become the 64 bits in the table of homes. */

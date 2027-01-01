@@ -110,11 +110,12 @@ int32_t relay_near(int64_t h, const uint8_t *who, size_t who_len, uint32_t place
     bad = put(r->places, &place, &e);
     return bad ? bad : put(r->near, &w, &place);
 }
-int32_t relay_super(int64_t h, uint32_t n, const uint8_t *hop, size_t len) {
+int32_t relay_super(int64_t h, uint32_t n, int32_t over, int32_t links, const uint8_t *hop, size_t len) {
     struct relay *r = (struct relay *)(intptr_t)h;
-    if (!r || n >= SUPERS || (len != 38 && len != 0)) return -EINVAL;
+    if (!r || n >= SUPERS || over >= (int32_t)SUPERS - 1 || links < 0 || (len != 38 && len != 0)) return -EINVAL;
     struct hop v = {0};
     if (len) v = hop_of(hop);
+    v.over = over < 0 ? 0 : (u16)(over + 1); v.links = (u64)links;
     return put(r->supers, &n, &v);
 }
 /* `home` -1: it has none any more. The kernel reads while we write: a place gets its home first, and its name after that. */
@@ -171,7 +172,7 @@ int64_t relay_open(const uint8_t *key, size_t key_len, uint32_t me, int32_t port
 void relay_close(int64_t h) { (void)h; }
 int32_t relay_attach(int64_t h, const uint8_t *name, size_t len, int32_t only_pass) { (void)h; (void)name; (void)len; (void)only_pass; return NOT_HERE; }
 int32_t relay_near(int64_t h, const uint8_t *who, size_t who_len, uint32_t place, const uint8_t *hop, size_t len) { (void)h; (void)who; (void)who_len; (void)place; (void)hop; (void)len; return NOT_HERE; }
-int32_t relay_super(int64_t h, uint32_t n, const uint8_t *hop, size_t len) { (void)h; (void)n; (void)hop; (void)len; return NOT_HERE; }
+int32_t relay_super(int64_t h, uint32_t n, int32_t over, int32_t links, const uint8_t *hop, size_t len) { (void)h; (void)n; (void)over; (void)links; (void)hop; (void)len; return NOT_HERE; }
 int32_t relay_home(int64_t h, const uint8_t *who, size_t len, int32_t home) { (void)h; (void)who; (void)len; (void)home; return NOT_HERE; }
 int32_t relay_counts(int64_t h, uint8_t *out, size_t len) { (void)h; (void)out; (void)len; return NOT_HERE; }
 int64_t relay_try(int64_t h, const uint8_t *in, size_t in_len, int32_t index, int32_t repeat, uint8_t *out, size_t out_len) { (void)h; (void)in; (void)in_len; (void)index; (void)repeat; (void)out; (void)out_len; return NOT_HERE; }

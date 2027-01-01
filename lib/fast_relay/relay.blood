@@ -4,10 +4,13 @@ namespace fast_relay
 /// One that packets come from and go to. `ours` is the key for what comes from it, `theirs` for what goes to it.
 @derive(std.Copy, std.Eq) pub struct Hop { pub at: Endpoint, pub ours: TagKey = TagKey {}, pub theirs: TagKey = TagKey {} }
 
+/// A way to a supernode over others: the next one, and how many links it has from here, 2 or 3.
+@derive(std.Copy, std.Eq) pub struct Over { pub next: u32, pub links: u8 }
+
 /// For the tables of the kernel: what became different.
 @derive(std.Copy) pub enum Change {
     Near { who: edge_seal.Address, place: u32, hop: Hop }, Far { who: edge_seal.Address, place: u32 },
-    Super { number: u32, hop: Hop }, NoSuper { number: u32 },
+    Super { number: u32, hop: Hop, over: Option<Over> }, NoSuper { number: u32 },
     Home { who: edge_seal.Address, number: u32 }, NoHome { who: edge_seal.Address },
 }
 @derive(std.Copy) pub struct Counts { pub relayed: u64 = 0, pub bad_tag: u64 = 0, pub no_edge: u64 = 0, pub hops: u64 = 0 }
@@ -21,6 +24,8 @@ pub struct Relay {
     pub me: u32,
     /// Edges that have a link with us, also those whose home is elsewhere. Each has a place, and sends its packets with the number of it.
     priv near: std.SecureMap<edge_seal.Address, u64>, priv places: Vec<Near> = [], priv free: Vec<u64> = [], priv supers: Map<u32, Hop> = Map.new(),
+    /// Supernodes to which the way over others is the only one, or a faster one.
+    priv over: Map<u32, Over> = Map.new(),
     /// Of every edge of the whole network, the supernode where it is.
     priv homes: std.SecureMap<edge_seal.Address, u32>,
     /// Kept only when there is a kernel to tell.
@@ -61,9 +66,19 @@ pub fn Relay.drop_near(mut r: Relay, who: edge_seal.Address) {
 pub fn Relay.set_super(mut r: Relay, number: u32, hop: Hop) {
     if r.supers.get_cloned(number) is .Some(h) { if h == hop { return () } }
     let _ = r.supers.insert(number, hop)
-    r.tell(.Super { number, hop })
+    r.tell_super(number)
 }
-pub fn Relay.drop_super(mut r: Relay, number: u32) { if r.supers.remove(number) is .Some(_) { r.tell(.NoSuper { number }) } }
+priv fn Relay.tell_super(mut r: Relay, number: u32) { r.tell(.Super { number, hop: r.supers.get_cloned(number) ?? Hop { at: Endpoint {} }, over: r.over.get_cloned(number) }) }
+/// From now on what goes to supernode `number` goes over others; `.None`: straight again.
+pub fn Relay.set_over(mut r: Relay, number: u32, way: Option<Over>) {
+    if r.over.get_cloned(number) == way { return () }
+    if way is .Some(w) { let _ = r.over.insert(number, w) } else { let _ = r.over.remove(number) }
+    if way is .None && !r.supers.contains(number) { r.tell(.NoSuper { number }) } else { r.tell_super(number) }
+}
+pub fn Relay.drop_super(mut r: Relay, number: u32) {
+    if r.supers.remove(number) is .None { return () }
+    if r.over.contains(number) { r.tell_super(number) } else { r.tell(.NoSuper { number }) }
+}
 pub fn Relay.set_home(mut r: Relay, who: edge_seal.Address, number: u32) {
     if r.homes.get_cloned(who) is .Some(n) { if n == number { return () } }
     let _ = r.homes.insert(who, number)
@@ -75,7 +90,8 @@ pub fn Relay.edges(r: Relay) -> u64 { r.homes.len() }
 
 /// A packet of the kind PACKET, from `from`. It gets its new head, and the result says where it goes. `.None`: it is dropped.
 /// 1. The cover must be that of the one it comes from, and an edge can only send as itself.
-/// 2. To the home of the receiver; when that is here, to the edge itself.
+/// 2. To the home of the receiver, or to the next one on the way there; when its home is here, to the edge itself. A way over others is only
+///    taken when the packet may still pass so many, and never back to where it came from: who sent it here may count on our straight way.
 /// 3. Each time one hop less, so that nothing goes round for ever.
 pub fn Relay.pass(mut r: Relay, from: Endpoint, mut m: Vec<u8>) -> Option<Endpoint> {
     let .Some(n) = (if head_at(m) is .Some(h) { .Some(h.from) } else { .None }) else { return .None }
@@ -87,7 +103,7 @@ pub fn Relay.pass(mut r: Relay, from: Endpoint, mut m: Vec<u8>) -> Option<Endpoi
     if who is .Some(w) { if w != h.src { r.counts.bad_tag += 1; return .None } }
     if h.hops < 2 { r.counts.hops += 1; return .None }
     let .Some(home) = r.homes.get_cloned(h.dst) else { r.counts.no_edge += 1; return .None }
-    let to = if home == r.me { r.hop_to(h.dst) } else { r.supers.get_cloned(home) }
+    let to = if home == r.me { r.hop_to(h.dst) } else { let next = if r.over.get_cloned(home) is .Some(w) && h.hops >= w.links + 2 && w.next != n { w.next } else { home }; r.supers.get_cloned(next) }
     let .Some(t) = to else { r.counts.no_edge += 1; return .None }
     if !t.theirs.is_set() { r.counts.no_edge += 1; return .None }
     m[2] = h.hops - 1

@@ -1,0 +1,246 @@
+/// When a part of the internet is broken: supernodes that do not reach each other, and ways over others. See detour.blood.
+namespace supernode_net
+
+priv fn cable(mut n: Net, a: u64, b: u64, works: bool) { for x in [1000 * a + b, 1000 * b + a] { if works { let _ = n.cut.remove(x) } else { let _ = n.cut.insert(x) } } }
+/// Each edge reaches one supernode only, so that we know which way a packet has to go.
+priv fn pinned(edges: u64, supers: u64, seed: u64) -> Net needs { edge_seal.Crypto } { let n = net(edges, supers, seed); for i in 0..edges { let _ = n.only.insert(i, i % supers) }; n }
+/// One says something each 20 ms for some time. How many did not arrive, and the longest time without any, in ms.
+priv fn stream(mut n: Net, a: u64, b: u64, ms: i64) -> (u64, i64) needs { edge_seal.Crypto } {
+    let (sent, came, longest, last): (u64, u64, i64, i64) = (0, 0, 0, n.now)
+    let end = n.now + ms
+    while n.now < end {
+        net_say(mut n, a, b, "x")
+        sent += 1
+        net_run(mut n, 20)
+        let g = net_got(mut n, b).len()
+        if g > 0 { longest = std.num.max(longest, n.now - last); last = n.now; came += g }
+    }
+    longest = std.num.max(longest, n.now - last)
+    net_run(mut n, 400)
+    (sent - (came + net_got(mut n, b).len()), longest)
+}
+/// Links on the shortest way between two supernodes; 99: there is none.
+priv fn links_between(n: Net, a: u64, b: u64) -> u64 {
+    let far: Vec<u64> = Vec.filled(n.supers.len(), 99)
+    far[a] = 0
+    for d in 0u64..n.supers.len() { for x in 0..n.supers.len() { if far[x] == d { for y in 0..n.supers.len() { if x != y && far[y] == 99 && !n.cut.contains(1000 * x + y) && !n.cut.contains(1000 * y + x) { far[y] = d + 1 } } } } }
+    far[b]
+}
+
+test "two supernodes lose each other, and their edges go on over a third one" {
+    provide { edge_seal.Crypto } {
+        let n = pinned(2, 5, 31)
+        net_run(mut n, 3000)
+        assert stream(mut n, 0, 1, 1000).0 == 0
+        cable(mut n, 0, 1, false)
+        let (lost, silent) = stream(mut n, 0, 1, 8000)
+        assert lost > 0 && silent < 2800
+        // Over one more, and not over two; and both know it.
+        n.carried = 0
+        assert stream(mut n, 0, 1, 1000).0 == 0 && n.carried == 100
+        let (x, y) = (n.supers[0].about(1), n.supers[1].about(0))
+        assert x.up && x.told && x.links == 2 && x.over is .Some(k) && k > 1 && y.links == 2 && x.ms == 80
+        assert n.supers[0].links() == 4 && n.supers[0].detours() == (1, 0) && n.supers[2].detours() == (0, 0)
+        // What is new is told over the third one too: an edge that comes, and one that goes.
+        n.edges[0].close()
+        n.edge_on[0] = false
+        net_run(mut n, 33000)
+        assert n.supers[1].relay.home_of(n.edges[0].address()) is .None
+        n.edges[0] = edge_of(who(1, 0), sip())
+        n.edges[0].set_known(n.list)
+        n.edge_on[0] = true
+        net_run(mut n, 3000)
+        assert n.supers[1].relay.home_of(n.edges[0].address()) is .Some(h) && h == 0
+        // The cable works again: back to the straight way, and that costs no packet.
+        cable(mut n, 0, 1, true)
+        assert stream(mut n, 0, 1, 15000).0 == 0
+        n.carried = 0
+        assert stream(mut n, 0, 1, 1000).0 == 0 && n.carried == 50 && n.supers[0].detours() == (0, 0) && n.supers[1].detours() == (0, 0)
+        net_end(mut n)
+    }
+}
+
+test "four supernodes in a row are enough, and with five nothing goes round" {
+    provide { edge_seal.Crypto } {
+        let n = pinned(5, 5, 32)
+        for a in 0..5 { for b in a + 2..5 { cable(mut n, a, b, false) } }
+        net_run(mut n, 12000)
+        for a in 0..5 { for b in 0..5 { if a != b {
+            // They make keys with each other first.
+            net_say(mut n, a, b, "first")
+            net_run(mut n, 700)
+            let _ = net_got(mut n, b)
+            n.carried = 0
+            let (lost, _) = stream(mut n, a, b, 200)
+            let d = if a < b { b - a } else { a - b }
+            // Each link of the way once: no circles, also not for the one that is too far.
+            assert if d <= 3 { lost == 0 && n.carried == 10 * d } else { lost == 10 && n.carried <= 30 }
+            assert n.supers[a].about(b.to_u32()).links.to_u64() == if d <= 3 { d } else { 0 }
+        } } }
+        net_end(mut n)
+    }
+}
+
+test "a supernode that starts while a cable is broken learns all over others" {
+    provide { edge_seal.Crypto } {
+        let n = pinned(4, 4, 33)
+        cable(mut n, 0, 1, false)
+        n.super_on[1] = false
+        net_run(mut n, 5000)
+        n.supers[1].close()
+        n.supers[1] = super_of(who(2, 1), 1, sip(), WALL + n.now * MILLI, n.now)
+        n.supers[1].set_known(n.list)
+        n.super_on[1] = true
+        net_run(mut n, 12000)
+        assert net_attached(n) && n.supers[1].about(0).up && n.supers[1].about(0).told && n.supers[0].about(1).told
+        assert stream(mut n, 1, 0, 1000).0 == 0 && stream(mut n, 0, 1, 1000).0 == 0
+        net_end(mut n)
+    }
+}
+
+test "one direction of a cable breaks: both sides see it" {
+    provide { edge_seal.Crypto } {
+        let n = pinned(2, 4, 34)
+        net_run(mut n, 3000)
+        let _ = n.cut.insert(1000)
+        // From 0 to 1 it still works, and from 1 to 0 not.
+        let (_, silent) = stream(mut n, 1, 0, 8000)
+        assert silent < 3500 && stream(mut n, 1, 0, 1000).0 == 0 && stream(mut n, 0, 1, 1000).0 == 0
+        assert n.supers[1].about(0).links == 2
+        let _ = n.cut.remove(1000)
+        assert stream(mut n, 1, 0, 12000).0 == 0 && n.supers[1].about(0).links == 1
+        net_end(mut n)
+    }
+}
+
+test "the one over whom it goes stops too" {
+    provide { edge_seal.Crypto } {
+        let n = pinned(2, 5, 35)
+        net_run(mut n, 3000)
+        cable(mut n, 0, 1, false)
+        net_run(mut n, 6000)
+        let k = n.supers[0].about(1).over ?? 99
+        let back = n.supers[1].about(0).over ?? 99
+        assert k < 5
+        // Both ways may go over different ones. The one of this direction dies.
+        n.super_on[k.to_u64()] = false
+        let (_, silent) = stream(mut n, 0, 1, 8000)
+        assert silent < 3500 && back < 5
+        assert stream(mut n, 0, 1, 1000).0 == 0 && n.supers[0].about(1).over is .Some(x) && x != k
+        // And only its cable with the other side.
+        n.super_on[k.to_u64()] = true
+        net_run(mut n, 8000)
+        let k = n.supers[0].about(1).over ?? 99
+        cable(mut n, k.to_u64(), 1, false)
+        let (_, silent) = stream(mut n, 0, 1, 8000)
+        assert silent < 4800 && stream(mut n, 0, 1, 1000).0 == 0
+        net_end(mut n)
+    }
+}
+
+test "the internet falls in two halves, and one supernode still reaches both" {
+    provide { edge_seal.Crypto } {
+        let n = pinned(21, 21, 36)
+        net_run(mut n, 4000)
+        for a in 0..10 { for b in 10..20 { cable(mut n, a, b, false) } }
+        // 20 is the only one that reaches all.
+        net_run(mut n, 9000)
+        for a in 0..10 { let d = n.supers[a].detours(); assert d == (10, 0) && n.supers[a].about(15).over is .Some(k) && k == 20 }
+        for a in 0..10 { net_say(mut n, a, 10 + a, "over"); net_say(mut n, 10 + a, a, "back") }
+        net_run(mut n, 500)
+        for a in 0..10 { assert net_got(mut n, a) == ["back"] && net_got(mut n, 10 + a) == ["over"] }
+        // When all is found, what it costs to hold: words each second of one supernode.
+        let (c, asked) = (n.supers[3].counts.control_out, n.supers[3].counts.asked)
+        net_run(mut n, 10000)
+        let (each, asks) = ((n.supers[3].counts.control_out - c) / 10, (n.supers[3].counts.asked - asked) / 10)
+        assert each < 60 && asks <= 3
+        net_end(mut n)
+    }
+}
+
+priv fn far_cable(mut n: Net, a: u64, b: u64, ms: i64) { for x in [1000 * a + b, 1000 * b + a] { let _ = n.slow.insert(x, ms) } }
+test "a slow way between two supernodes is left for a faster one over two others, and taken again when it is good" {
+    provide { edge_seal.Crypto } {
+        let n = pinned(4, 4, 37)
+        // 0 to 1, 1 to 2 and 2 to 3 take 20 ms. 0 to 3 takes 300, and what else there is 150.
+        far_cable(mut n, 0, 3, 300)
+        far_cable(mut n, 0, 2, 150)
+        far_cable(mut n, 1, 3, 150)
+        net_run(mut n, 30000)
+        let x = n.supers[0].about(3)
+        assert x.links == 3 && x.over == .Some(1) && x.ms < 130 && x.straight_ms > 590 && n.supers[3].about(0).links == 3
+        assert n.supers[0].about(2).links == 2 && n.supers[0].about(1).links == 1 && n.supers[0].faster() == 2 && n.supers[0].detours() == (0, 0)
+        net_say(mut n, 0, 3, "first")
+        net_run(mut n, 1500)
+        let _ = net_got(mut n, 3)
+        // 60 ms and the two lines of the edges, where it was 300.
+        n.carried = 0
+        net_say(mut n, 0, 3, "fast")
+        net_run(mut n, 70)
+        assert net_got(mut n, 3) == ["fast"] && n.carried == 3
+        // The middle breaks: straight again at once, as that still works. No packet waits for a decision.
+        cable(mut n, 1, 2, false)
+        let (_, silent) = stream(mut n, 0, 3, 8000)
+        assert silent < 3500 && n.supers[0].about(3).ms < 590
+        cable(mut n, 1, 2, true)
+        net_run(mut n, 30000)
+        assert n.supers[0].about(3).links == 3
+        // Now the straight one is as fast as any.
+        far_cable(mut n, 0, 3, 20)
+        assert stream(mut n, 0, 3, 20000).0 == 0 && n.supers[0].about(3).links == 1
+        net_end(mut n)
+    }
+}
+
+test "cables of all lengths: ways get shorter, never go round, and it stays calm" (seed: u64) {
+    provide { edge_seal.Crypto } {
+        let n = pinned(10, 10, seed)
+        for a in 0..10 { for b in a + 1..10 { far_cable(mut n, a, b, 5 + n.rng.below(195).to_i64()) } }
+        net_run(mut n, 60000)
+        let best: Vec<Vec<i64>> = []
+        for a in 0..10 { let row: Vec<i64> = []; for b in 0..10 { row.push(if a == b { 0 } else { 2 * (n.slow.get_cloned(1000 * a + b) ?? 20) }) }; best.push(row) }
+        let straight = best.clone()
+        // The shortest with at most three links.
+        for _ in 0..2 { let was = best.clone(); for a in 0..10 { for b in 0..10 { for k in 0..10 { let ms = was[a][k] + straight[k][b]; if ms < best[a][b] { best[a][b] = ms } } } } }
+        let (sum, sum_best, sum_straight): (i64, i64, i64) = (0, 0, 0)
+        for a in 0..10 { for b in 0..10 { if a != b {
+            let x = n.supers[a].about(b.to_u32())
+            assert x.links >= 1 && x.links <= 3 && x.ms.to_i64() <= straight[a][b] + 3
+            sum += x.ms.to_i64()
+            sum_best += best[a][b]
+            sum_straight += straight[a][b]
+        } } }
+        // A small gain is not worth a change, so it is not just the best there is.
+        assert sum * 100 < sum_best * 115 && sum < sum_straight
+        for a in 0..10 { net_say(mut n, a, (a + 3) % 10, "first") }
+        net_run(mut n, 3000)
+        for a in 0..10 { let _ = net_got(mut n, a) }
+        for a in 0..10 { let (lost, _) = stream(mut n, a, (a + 3) % 10, 400); assert lost == 0 }
+        for s in n.supers { assert s.relay.counts.hops == 0 && s.relay.counts.no_edge == 0 }
+        net_end(mut n)
+    }
+}
+
+test "cables between supernodes break and heal at random, and what can be reached is reached" (seed: u64) {
+    provide { edge_seal.Crypto } {
+        let n = pinned(9, 9, seed)
+        n.loss = 2
+        net_run(mut n, 4000)
+        for round in 0..6 {
+            n.cut.clear()
+            for a in 0..9 { for b in a + 1..9 { if n.rng.below(100) < 55 { cable(mut n, a, b, false) } } }
+            net_run(mut n, 25000)
+            for a in 0..9 { for b in 0..9 { if a != b {
+                let (d, x) = (links_between(n, a, b), n.supers[a].about(b.to_u32()))
+                assert (x.links > 0) == (d <= 3) && x.links.to_u64() >= if d <= 3 { d } else { 0 }
+                if d <= 3 { for _ in 0..10 { net_say(mut n, a, b, "first"); net_run(mut n, 900); if !net_got(mut n, b).is_empty() { break } }; let (lost, _) = stream(mut n, a, b, 200); assert lost <= 6 }
+            } } }
+            assert n.supers[round].counts.rows_bad == 0
+        }
+        n.loss = 0
+        n.cut.clear()
+        net_run(mut n, 20000)
+        for s in n.supers { assert s.detours() == (0, 0) && s.links() == 8 && s.all_told() }
+        net_end(mut n)
+    }
+}

@@ -3,7 +3,13 @@
 namespace supernode_net
 
 priv const EDGE_GONE: i64 = 30000
-priv const BEAT_EVERY: i64 = 5000
+/// Over others a beat is only there to make sure: that the other one is there, they know.
+priv const CARRIED_BEAT: i64 = 30000
+priv const CARRIED_GONE: i64 = 95000
+priv const BEAT_BYTES: u64 = 62
+/// How often what is for another supernode is given on, and how much of it in a second.
+priv const CARRIES: u8 = 2
+priv const CARRY_EACH_SECOND: u64 = 50000
 priv const SUPER_GONE: i64 = 16000
 /// Without an answer, all that was not confirmed is told again after this.
 priv const TELL_AGAIN: i64 = 400
@@ -29,6 +35,9 @@ priv struct Other {
     epoch: u64 = 0, have: u64 = 0, last: u64 = 0, stale_at: i64 = 0,
     /// What it has of us, what was sent, and when that last moved.
     acked: u64 = 0, told: u64 = 0, moved: i64 = 0,
+    road: Road,
+    /// Who asked us for a way to it when we had none. They hear it when we do.
+    waits: Vec<u32> = [],
 }
 // What an edge is told of itself.
 pub const NOT_HERE: u8 = 0
@@ -36,7 +45,7 @@ pub const IS_HERE: u8 = 1
 pub const BAD_CLOCK: u8 = 2
 pub const OLD_COUNTER: u8 = 3
 
-@derive(std.Copy) pub struct SuperCounts { pub rows_in: u64 = 0, pub rows_bad: u64 = 0, pub rows_out: u64 = 0, pub control_out: u64 = 0, pub control_bytes: u64 = 0, pub refused: u64 = 0 }
+@derive(std.Copy) pub struct SuperCounts { pub rows_in: u64 = 0, pub rows_bad: u64 = 0, pub rows_out: u64 = 0, pub control_out: u64 = 0, pub control_bytes: u64 = 0, pub refused: u64 = 0, pub carried: u64 = 0, pub asked: u64 = 0 }
 
 pub struct Super {
     pub me: edge_seal.Identity, pub number: u32, pub relay: fast_relay.Relay, pub out: Vec<Out> = [],
@@ -47,13 +56,13 @@ pub struct Super {
     priv places: std.SecureMap<edge_seal.Address, Place>, priv mine: std.SecureMap<edge_seal.Address, Mine>,
     /// This run of it, and the log of its changes: number and edge, in order. One that changed again later stands there twice, and the first is skipped.
     pub epoch: u64, pub version: u64 = 0, priv log: Vec<(u64, edge_seal.Address)> = [],
-    priv tokens: u64 = NEW_EACH_SECOND, priv filled: i64 = 0, priv swept: i64 = 0,
+    priv news: Vec<(u32, u32)> = [], priv sought: i64 = 0, priv sought_at: u64 = 0, priv dice: std.rand.Rng, priv carries: u64 = CARRY_EACH_SECOND, priv tokens: u64 = NEW_EACH_SECOND, priv filled: i64 = 0, priv swept: i64 = 0,
     /// It takes edges: from when it knows where all others are, until it stops.
     pub ready: bool = false, priv leaving: bool = false, priv started: i64 = 0,
 }
 pub fn super_of(me: edge_seal.Identity, number: u32, key: std.crypto.SipKey, wall: i64, now: i64) -> Super {
     Super {
-        me: me.clone(), number, relay: fast_relay.relay_of(number, key), now, wall, epoch: std.num.max(wall, 1).to_u64(), swept: now, started: now,
+        me: me.clone(), number, relay: fast_relay.relay_of(number, key), now, wall, epoch: std.num.max(wall, 1).to_u64(), swept: now, started: now, dice: std.rand.seeded(std.num.max(wall, 1).to_u64() ^ number.to_u64() << 40),
         near_at: std.SecureMap.with_key(key), places: std.SecureMap.with_key(key), mine: std.SecureMap.with_key(key),
     }
 }
@@ -70,12 +79,14 @@ pub fn Super.set_known(mut s: Super, all: Vec<Known>) needs { edge_seal.Crypto }
         }
         if !found { keep.push(new_other(s, k)) }
     }
-    for i in 0..s.others.len() { s.others[i].talk.close(); let n = s.others[i].known.number; s.relay.drop_super(n) }
+    for i in 0..s.others.len() { s.others[i].talk.close(); let n = s.others[i].known.number; s.relay.drop_super(n); s.relay.set_over(n, .None) }
     s.others = keep
     s.other_at.clear()
     for i in 0..s.others.len() { let _ = s.other_at.insert(s.others[i].known.number, i) }
+    // One that is not on the list any more carries nothing for us.
+    for i in 0..s.others.len() { let o = s.others[i].road.over; if o != NOBODY && !s.other_at.contains(o) { road_lost(mut s, i) } }
 }
-priv fn new_other(s: Super, k: Known) -> Other needs { edge_seal.Crypto } { Other { known: k.clone(), talk: edge_seal.talk_with(s.me, k.public, .Link), at: k.at, ours: new_key() } }
+priv fn new_other(s: Super, k: Known) -> Other needs { edge_seal.Crypto } { Other { known: k.clone(), talk: edge_seal.talk_with(s.me, k.public, .Link), at: k.at, ours: new_key(), road: Road { since: s.now } } }
 
 /// On a link no addresses stand in the open: a number says who sends, and the handshake who that is.
 priv fn Super.link(mut s: Super, to: fast_relay.Endpoint, message: [u8]) {
@@ -84,11 +95,43 @@ priv fn Super.link(mut s: Super, to: fast_relay.Endpoint, message: [u8]) {
     s.counts.control_bytes += b.len()
     s.out.push(Out { to, bytes: b })
 }
-priv fn Super.tell_other(mut s: Super, i: u64, text: [u8]) needs { edge_seal.Crypto } {
-    if !s.others[i].talk.is_up(s.now) { return () }
-    let (to, who) = (s.others[i].at, s.others[i].known.public.address)
-    let under = fast_relay.under(who, s.me.public.address)
-    if s.others[i].talk.send(s.me, under, text, s.wall, s.now) is .Some(x) { s.link(to, x) }
+priv fn Super.sealed_for(mut s: Super, i: u64, text: [u8]) -> Option<Vec<u8>> needs { edge_seal.Crypto } {
+    if !s.others[i].talk.is_up(s.now) { return .None }
+    let under = fast_relay.under(s.others[i].known.public.address, s.me.public.address)
+    s.others[i].talk.send(s.me, under, text, s.wall, s.now)
+}
+/// Straight, whatever we know of the way there.
+priv fn Super.tell_straight(mut s: Super, i: u64, text: [u8]) needs { edge_seal.Crypto } { let to = s.others[i].at; if s.sealed_for(i, text) is .Some(x) { s.link(to, x) } }
+priv fn Super.tell_other(mut s: Super, i: u64, text: [u8]) needs { edge_seal.Crypto } { if s.sealed_for(i, text) is .Some(x) { s.send_other(i, x) } }
+/// A sealed message, or one of a handshake: straight, or over another one when that is the only way.
+priv fn Super.send_other(mut s: Super, i: u64, message: [u8]) needs { edge_seal.Crypto } {
+    let (to, n, r) = (s.others[i].at, s.others[i].known.number, s.others[i].road)
+    if r.broken && r.over != NOBODY { s.carry(r.over, CARRIES, s.number, n, message) } else { s.link(to, message) }
+}
+/// Gives `over` a message of one supernode for another one. Only on a straight link: one message is never in two of these.
+priv fn Super.carry(mut s: Super, over: u32, times: u8, from: u32, to: u32, message: [u8]) needs { edge_seal.Crypto } {
+    let .Some(i) = s.other_at.get_cloned(over) else { return () }
+    if s.others[i].road.broken { return () }
+    let b = std.bytes.Bytes.with_capacity(10 + message.len)
+    b.push_byte(CARRY)
+    b.push_byte(times)
+    b.push_u32_be(from)
+    b.push_u32_be(to)
+    b.push_bytes(message)
+    s.tell_straight(i, b.view_of())
+}
+priv fn Super.hear_carried(mut s: Super, i: u64, text: [u8]) needs { edge_seal.Crypto } {
+    let (came, times, from, to) = (s.others[i].known.number, text[1], std.bytes.load_u32_be(text, 2), std.bytes.load_u32_be(text, 6))
+    let message = text[10..text.len]
+    if to == s.number { if s.other_at.get_cloned(from) is .Some(k) { road_carried(mut s, k, came); s.hear_other(k, .None, came, message) }; return () }
+    let .Some(k) = s.other_at.get_cloned(to) else { return () }
+    if times == 0 || times > CARRIES || s.carries == 0 || to == came { return () }
+    let r = s.others[k].road
+    let next = if r.broken { r.over } else { to }
+    if next == NOBODY || next == came || next == from { return () }
+    s.carries -= 1
+    s.counts.carried += 1
+    s.carry(next, times - 1, from, to, message)
 }
 
 /// All that comes from the network. What is for somebody else goes out again.
@@ -97,7 +140,7 @@ pub fn Super.hear(mut s: Super, from: fast_relay.Endpoint, move m: Vec<u8>) need
     match h.kind {
         fast_relay.PACKET => if s.relay.pass(from, mut m) is .Some(to) { s.out.push(Out { to, bytes: move m }) },
         fast_relay.PROBE => if m.len() == fast_relay.HEAD + 16 && s.takes() { m[1] = fast_relay.PROBED; s.out.push(Out { to: from, bytes: move m }) },
-        fast_relay.LINK => if h.from < fast_relay.SUPERS { if s.other_at.get_cloned(h.from) is .Some(i) { s.hear_other(i, from, m) } } else { s.hear_edge(from, h.from, m[fast_relay.HEAD..m.len()]) },
+        fast_relay.LINK => if h.from < fast_relay.SUPERS { if s.other_at.get_cloned(h.from) is .Some(i) { s.hear_other(i, .Some(from), NOBODY, m[fast_relay.HEAD..m.len()]) } } else { s.hear_edge(from, h.from, m[fast_relay.HEAD..m.len()]) },
         _ => (),
     }
 }
@@ -108,8 +151,10 @@ pub fn Super.hear(mut s: Super, from: fast_relay.Endpoint, move m: Vec<u8>) need
 priv fn Super.takes(mut s: Super) -> bool {
     if s.leaving { return false }
     if s.ready { return true }
+    // One that the others do not reach either is not waited for.
+    let helped = s.links() > 0
     for o in s.others {
-        if o.talk.is_up(s.now) { if o.epoch == 0 || o.have < o.last { return false } } else if s.now - s.started < JOIN_WAIT { return false }
+        if o.talk.is_up(s.now) { if o.epoch == 0 || o.have < o.last { return false } } else if s.now - s.started < if o.road.over != NOBODY { 2 * JOIN_WAIT } else { JOIN_WAIT } && !(helped && is_lost(o.road)) { return false }
     }
     s.ready = true
     true
@@ -212,40 +257,58 @@ priv fn Super.drop_edge(mut s: Super, who: edge_seal.Address) needs { edge_seal.
 
 // Other supernodes.
 
-priv fn Super.hear_other(mut s: Super, i: u64, from: fast_relay.Endpoint, m: [u8]) needs { edge_seal.Crypto } {
+/// `from`: where it came from, straight; or `over`: who carried it.
+priv fn Super.hear_other(mut s: Super, i: u64, from: Option<fast_relay.Endpoint>, over: u32, m: [u8]) needs { edge_seal.Crypto } {
     let (me, it) = (s.me.public.address, s.others[i].known.public.address)
     let (there, back) = (fast_relay.under(me, it), fast_relay.under(it, me))
     let (sends, text): (Vec<Vec<u8>>, Vec<u8>) = ([], [])
-    match s.others[i].talk.hear(s.me, there, back, m[fast_relay.HEAD..m.len], s.now) {
+    match s.others[i].talk.hear(s.me, there, back, m, s.now) {
         .No => (),
         .Yes { send } => { sends = send },
-        .Text { text: t, send } => { text = t; sends = send; s.others[i].at = from },
+        .Text { text: t, send } => { text = t; sends = send; if from is .Some(f) { s.others[i].at = f; road_heard(mut s, i) } },
     }
     if s.others[i].talk.turn != s.others[i].turn { s.others[i].turn = s.others[i].talk.turn; s.others[i].beat = 0 }
-    for x in sends { s.link(from, x) }
+    // An answer goes back the way that the question came.
+    for x in sends { if from is .Some(f) { s.link(f, x) } else { s.carry(over, CARRIES, s.number, s.others[i].known.number, x) } }
     if text.is_empty() { return () }
     match text[0] {
-        BEAT => if text.len() == 49 { s.hear_beat(i, from, text) },
+        BEAT => if text.len() == BEAT_BYTES { s.hear_beat(i, from is .Some(_), text) },
         ROWS => if text.len() >= 26 { s.hear_rows(i, text) },
         GOT => if text.len() == 17 { s.hear_got(i, std.bytes.load_u64_be(text, 1), std.bytes.load_u64_be(text, 9), false) },
+        // These three only count straight from the one that we have a link with.
+        CARRY => if text.len() > 10 && from is .Some(_) { s.hear_carried(i, text) },
+        WHERE => if from is .Some(_) { let (who, every) = (s.others[i].known.number, beat_every(s)); let b = ways_text(mut s, who, text, every); s.tell_straight(i, b) },
+        WAYS => if from is .Some(_) { let every = beat_every(s); road_ways(mut s, i, text, every) },
         _ => (),
     }
 }
 /// "I am there; this is the key for what you send me; this is my run and my last change; and this I have of yours."
-priv fn Super.beat(mut s: Super, i: u64) needs { edge_seal.Crypto } {
-    let b = std.bytes.Bytes.with_capacity(49)
+/// And of the road: whether we hear it straight, and two times from which it knows how far it is. `asks`: it has to answer at once.
+priv fn Super.beat_text(s: Super, i: u64, asks: bool) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(BEAT_BYTES)
     b.push_byte(BEAT)
     s.others[i].ours.put(mut b)
     b.push_u64_be(s.epoch)
     b.push_u64_be(s.version)
     b.push_u64_be(s.others[i].epoch)
     b.push_u64_be(s.others[i].have)
-    s.others[i].beat = s.now
-    s.tell_other(i, b.view_of())
+    let r = s.others[i].road
+    b.push_byte((if road_hears(r, s.now, beat_every(s)) { 1u8 } else { 0 }) | if asks { 2 } else { 0 })
+    b.push_u32_be((s.now & 0xffffffff).to_u32())
+    b.push_u32_be(r.stamp)
+    b.push_u32_be(std.num.clamp(s.now - r.stamp_at, 0, 100000).to_u32())
+    std.bytes.Bytes.into_vec(move b)
 }
-priv fn Super.hear_beat(mut s: Super, i: u64, from: fast_relay.Endpoint, text: [u8]) needs { edge_seal.Crypto } {
+priv fn Super.beat(mut s: Super, i: u64) needs { edge_seal.Crypto } {
+    s.others[i].beat = s.now
+    let b = s.beat_text(i, false)
+    s.tell_other(i, b)
+}
+priv fn Super.hear_beat(mut s: Super, i: u64, straight: bool, text: [u8]) needs { edge_seal.Crypto } {
+    road_beat(mut s, i, straight, text[49] & 1 != 0, std.bytes.load_u32_be(text, 50), std.bytes.load_u32_be(text, 54), std.bytes.load_u32_be(text, 58))
+    if text[49] & 2 != 0 { let b = s.beat_text(i, false); s.tell_straight(i, b) }
     s.others[i].theirs = fast_relay.tag_key_at(text, 1)
-    let (n, hop) = (s.others[i].known.number, fast_relay.Hop { at: from, ours: s.others[i].ours, theirs: s.others[i].theirs })
+    let (n, hop) = (s.others[i].known.number, fast_relay.Hop { at: s.others[i].at, ours: s.others[i].ours, theirs: s.others[i].theirs })
     s.see_epoch(i, std.bytes.load_u64_be(text, 17))
     s.others[i].last = std.bytes.load_u64_be(text, 25)
     s.relay.set_super(n, hop)
@@ -346,26 +409,41 @@ priv fn Super.take_row(mut s: Super, n: u32, r: Row, gone: bool, epoch: u64) nee
 /// What is due. Call it about ten times each second.
 pub fn Super.tick(mut s: Super) needs { edge_seal.Crypto } {
     let now = s.now
-    if now - s.filled >= 1000 { s.filled = now; s.tokens = NEW_EACH_SECOND; s.tick_edges() }
+    if now - s.filled >= 1000 { s.filled = now; s.tokens = NEW_EACH_SECOND; s.carries = CARRY_EACH_SECOND; s.tick_edges() }
+    let (every, lost) = (beat_every(s), s.detours().0 + s.detours().1)
+    // While a way is broken, this often we see whether it is good again.
+    let knock = std.num.clamp(lost.to_i64(), every, 10000)
     for i in 0..s.others.len() {
         let n = s.others[i].known.number
         // It is silent: the keys are good for nothing when it started again. Where it is, is what the list says.
-        if s.others[i].talk.heard != 0 && now - s.others[i].talk.heard > SUPER_GONE {
+        if s.others[i].talk.heard != 0 && now - s.others[i].talk.heard > if s.others[i].road.over == NOBODY { SUPER_GONE } else { CARRIED_GONE } {
             s.others[i].talk.close()
             s.others[i].talk.heard = 0
+            s.others[i].road.hears = false
+            s.others[i].road.heard = 0
             s.others[i].at = s.others[i].known.at
             s.relay.drop_super(n)
         }
-        let to = s.others[i].at
-        if s.others[i].talk.tick(s.me, true, s.wall, now) is .Some(x) { s.link(to, x) }
-        if s.others[i].talk.is_up(now) && (s.others[i].beat == 0 || now - s.others[i].beat >= BEAT_EVERY) { s.beat(i) }
-        if s.others[i].told > s.others[i].acked && now - s.others[i].moved >= TELL_AGAIN { s.others[i].told = s.others[i].acked; s.others[i].moved = now }
+        if s.others[i].talk.tick(s.me, true, s.wall, now) is .Some(x) { s.send_other(i, x) }
+        if road_tick(mut s, i, every, knock) { let b = s.beat_text(i, true); s.tell_straight(i, b) }
+        let r = s.others[i].road
+        let over = r.broken && r.over != NOBODY
+        if s.others[i].talk.is_up(now) {
+            if s.others[i].beat == 0 || now - s.others[i].beat >= if over { CARRIED_BEAT } else if r.broken { knock } else { every } { s.beat(i) }
+            if over && now - r.asked >= knock { s.others[i].road.asked = now; let b = s.beat_text(i, true); s.tell_straight(i, b) }
+        }
+        if s.others[i].told > s.others[i].acked && now - s.others[i].moved >= if over { 4 * TELL_AGAIN } else { TELL_AGAIN } { s.others[i].told = s.others[i].acked; s.others[i].moved = now }
         if s.others[i].stale_at != 0 && now >= s.others[i].stale_at {
             s.others[i].stale_at = 0
             let epoch = s.others[i].epoch
             s.sweep() { p => p.home == n && p.epoch != epoch }
         }
         s.tell_rows(i)
+    }
+    for (whom, text) in road_news(mut s) { if s.other_at.get_cloned(whom) is .Some(i) { if is_straight(s, i) { let b = ways_text(mut s, whom, text, every); s.tell_straight(i, b) } } }
+    for (whom, what) in road_questions(mut s, every).entries() {
+        let .Some(i) = s.other_at.get_cloned(whom) else { continue }
+        for t in where_texts(what) { s.counts.asked += 1; s.tell_straight(i, t) }
     }
     if now - s.swept >= 3600000 {
         s.swept = now
@@ -393,11 +471,25 @@ priv fn Super.tick_edges(mut s: Super) needs { edge_seal.Crypto } {
 
 // For who looks.
 
-pub fn Super.links(s: Super) -> u64 { let n: u64 = 0; for o in s.others { if o.talk.is_up(s.now) { n += 1 } }; n }
+pub fn Super.links(s: Super) -> u64 { let n: u64 = 0; for o in s.others { if o.talk.is_up(s.now) && (!o.road.broken || o.road.over != NOBODY) { n += 1 } }; n }
 /// Whether every other one has all that we have to tell.
 pub fn Super.all_told(s: Super) -> bool { for o in s.others { if o.acked != s.version { return false } }; true }
-/// Of the one with this number: whether it answers, and whether it has all that we have to tell.
-pub fn Super.about(s: Super, number: u32) -> (bool, bool) { if s.other_at.get_cloned(number) is .Some(i) { (s.others[i].talk.is_up(s.now), s.others[i].acked == s.version) } else { (false, false) } }
+/// How many others are not reached straight now: over another one, and not at all.
+pub fn Super.detours(s: Super) -> (u64, u64) {
+    let (over, none): (u64, u64) = (0, 0)
+    for o in s.others { if o.road.broken { if o.road.over == NOBODY { none += 1 } else { over += 1 } } }
+    (over, none)
+}
+/// How many are reached over another one because that is faster.
+pub fn Super.faster(s: Super) -> u64 { let n: u64 = 0; for o in s.others { if !o.road.broken && is_over(o.road) { n += 1 } }; n }
+pub struct About { pub up: bool = false, pub told: bool = false, pub over: Option<u32> = .None, pub links: u8 = 0, pub ms: u32 = 0, pub straight_ms: u32 = 0 }
+/// Of the one with this number: whether it answers, whether it has all that we have to tell, over whom it is reached when not straight, and how far it is that way and straight (0: not straight).
+pub fn Super.about(s: Super, number: u32) -> About {
+    let .Some(i) = s.other_at.get_cloned(number) else { return About {} }
+    let r = s.others[i].road
+    let (up, told) = (s.others[i].talk.is_up(s.now), s.others[i].acked == s.version)
+    if is_over(r) { About { up, told, over: .Some(r.over), links: r.links, ms: r.over_ms, straight_ms: if r.broken { 0 } else { r.ms } } } else if r.broken { About {} } else { About { up, told, links: 1, ms: r.ms, straight_ms: r.ms } }
+}
 pub fn Super.near_edges(s: Super) -> u64 { s.nears.len() }
 pub fn Super.close(mut s: Super) needs { edge_seal.Crypto } { for i in 0..s.nears.len() { s.nears[i].talk.close() }; for i in 0..s.others.len() { s.others[i].talk.close() } }
 

@@ -18,6 +18,10 @@ priv const BEAT: u8 = 4
 priv const ROWS: u8 = 5
 priv const GOT: u8 = 6
 priv const LEAVE: u8 = 7
+// For when two supernodes do not reach each other: see detour.blood.
+priv const CARRY: u8 = 8
+priv const WHERE: u8 = 9
+priv const WAYS: u8 = 10
 
 pub struct Out { pub to: fast_relay.Endpoint, pub bytes: Vec<u8> }
 

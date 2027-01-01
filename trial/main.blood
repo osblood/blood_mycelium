@@ -2,6 +2,7 @@
 /// trial table             needs root: a million homes in the kernel, and 200,000 of them asked for
 /// trial many              one supernode with 4,000 others
 /// trial rows [N]          N signed rows from another supernode
+/// trial split [N]         N supernodes, and the internet falls in two halves that only four of them still join: what it costs, and how long it takes
 namespace trial
 
 priv fn say(t: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$t\n")) catch { std.sys.IoError { .. } => () } }
@@ -14,7 +15,8 @@ pub fn main() -> u8 {
             "table" => table(),
             "many" => many(),
             "rows" => rows(if n == 0 { 100000 } else { n }),
-            _ => { say("trial same|table|many|rows"); 2 },
+            "split" => split(if n == 0 { 200 } else { n }),
+            _ => { say("trial same|table|many|rows|split"); 2 },
         }
     }
 }
@@ -65,11 +67,13 @@ priv fn same(count: u64) -> u8 needs { std.sys.Stdio, fast_relay.Kernel } {
             }
             let s = r.below(50)
             if s.to_u32() != ME { if r.below(10) == 0 { relay.drop_super(s.to_u32()) } else { relay.set_super(s.to_u32(), supers[s]) } }
+            // Now and then one is reached over another one, or straight again.
+            if r.below(3) == 0 { let (to, next) = (r.below(50).to_u32(), r.below(50).to_u32()); if to != ME && next != ME { relay.set_over(to, if r.below(2) == 0 { .None } else { .Some(fast_relay.Over { next, links: 2 + r.below(2).to_u8() }) }) } }
             if relay.to_kernel(k) != 0 { say("WRONG: the kernel did not take a change"); return 1 }
         }
         let (e, s, by_edge) = (r.below(300), r.below(50), r.below(2) == 0)
         let hop = if by_edge { hops[e] } else { supers[s] }
-        let m = fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, hops: r.below(6).to_u8(), from: if by_edge { relay.place(edges[e]) ?? 0 } else { s.to_u32() }, dst: if r.below(20) == 0 { some(mut r) } else { edges[r.below(300)] }, src: if r.below(20) == 0 { some(mut r) } else { edges[e] } }, hop.ours, sealed(mut r))
+        let m = fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, hops: r.below(7).to_u8(), from: if by_edge { relay.place(edges[e]) ?? 0 } else { s.to_u32() }, dst: if r.below(20) == 0 { some(mut r) } else { edges[r.below(300)] }, src: if r.below(20) == 0 { some(mut r) } else { edges[e] } }, hop.ours, sealed(mut r))
         let from = hop.at
         if r.below(10) == 0 { let at = 2 + r.below(78); m[at] ^= 1 << r.below(8).to_u8() }
         if r.below(20) == 0 { from.port = 1234 }
@@ -197,4 +201,50 @@ priv fn rows(count: u64) -> u8 needs { std.sys.Stdio, edge_seal.Crypto, node_pro
     let us = node_program.Udp.us() - t
     say("$count signed rows taken in ${us / 1000} ms: ${count.to_i64() * 1000000 / std.num.max(us, 1)} each second, false ones ${a.counts.rows_bad}")
     if a.relay.edges() == count { 0 } else { 1 }
+}
+/// All in one: 20 ms between each two, nothing is lost. What one sends arrives in the next round but one.
+priv fn split(count: u64) -> u8 needs { std.sys.Stdio, edge_seal.Crypto, node_program.Udp } {
+    let wall: i64 = 1800000000000000000
+    let (all, list): (Vec<supernode_net.Super>, Vec<supernode_net.Known>) = ([], [])
+    for n in 0..count { list.push(known(n, who(3, n))) }
+    for n in 0..count { let s = supernode_net.super_of(who(3, n), n.to_u32(), sip(), wall, 1000); s.set_known(list); all.push(move s) }
+    let (bridges, half, cut, now): (u64, u64, bool, i64) = (4, count / 2, false, 1000)
+    // Of each, the messages that arrive next.
+    let boxes: Vec<Vec<(fast_relay.Endpoint, Vec<u8>)>> = [[] for _ in 0..count]
+    let (sent, bytes, over_bridge): (u64, u64, u64) = (0, 0, 0)
+    let (found, before, since): (i64, u64, i64) = (0, 0, 0)
+    for step in 0..2400 {
+        now += 20
+        let came = std.mem.take(mut boxes)
+        boxes = [[] for _ in 0..count]
+        for i in 0..count {
+            all[i].now = now
+            all[i].wall = wall + now * 1000000
+            for (from, m) in came[i] { all[i].hear(from, m.clone()) }
+            if step % 5 == 0 { all[i].tick() }
+            for o in std.mem.take(mut all[i].out) {
+                let to = o.to.lo & 0xffff
+                sent += 1
+                bytes += o.bytes.len() + 28
+                if i < bridges { over_bridge += 1 }
+                if cut && i >= bridges && to >= bridges && (i < half) != (to < half) { continue }
+                boxes[to].push((place(2, i), o.bytes.clone()))
+            }
+        }
+        if step == 399 {
+            say("$count supernodes, all see each other. Each sends ${(sent - before) / count / 8} messages a second")
+            cut = true
+            since = now
+            before = sent
+        }
+        if cut && found == 0 && step % 5 == 0 {
+            let missing: u64 = 0
+            for i in bridges..count { let (_, none) = all[i].detours(); let want = if i < half { count - half } else { half - bridges }; let (over, _) = all[i].detours(); if none > 0 || over < want { missing += 1 } }
+            if missing == 0 { found = now; say("cut in two halves, with $bridges that reach both: after ${now - since} ms each has a way to each other one; until then ${(sent - before) / count} messages from each") }
+        }
+        if step == 1399 { before = sent; bytes = 0; over_bridge = 0 }
+    }
+    let n = count * 20
+    say("then, each second: ${(sent - before) / n} messages and ${bytes / n} bytes from each, ${over_bridge / bridges / 20} messages from each of the $bridges")
+    if found == 0 { say("not all found a way"); 1 } else { 0 }
 }

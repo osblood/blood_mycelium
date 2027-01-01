@@ -12,6 +12,21 @@ performance: ## Two nodes in boxes, beside the Rust program: 12 minutes. First: 
 manual: ## Make ebook/ from docs/blood_mycelium_manual, with the program hdocs
 	@hdocs build docs/blood_mycelium_manual -f ebook --strict -o ebook --output-name mycelium-manual
 
+# The library of Homebrew is made for the macOS of this machine, so the program is too.
+ifeq ($(shell uname -s),Darwin)
+export MACOSX_DEPLOYMENT_TARGET := $(shell sw_vers -productVersion | cut -d. -f1).0
+endif
+
+# macOS has no OpenSSL to build with. Only the static library is taken, so that the program also runs on a Mac without Homebrew.
+.PHONY: openssl
+openssl: libs ## macOS: put the OpenSSL 3 of Homebrew where the build finds it, for the node and for the seal of the edges
+ifeq ($(shell uname -s),Darwin)
+	@from=$$(brew --prefix openssl@3 2>/dev/null); [ -e "$$from/lib/libcrypto.a" ] || { echo "OpenSSL 3 is not there: brew install openssl@3" >&2; exit 1; }; \
+	for to in lib/mycelium_node/openssl lib/edge_seal/openssl; do \
+	cmp -s "$$from/lib/libcrypto.a" $$to/lib/libcrypto.a || { mkdir -p $$to/include $$to/lib && cp -RL "$$from/include/openssl" $$to/include/ && cp -L "$$from/lib/libcrypto.a" $$to/lib/; } || exit 1; done
+endif
+gen: openssl
+
 ##@ The network of supernodes: two services more, each with all standard targets
 # make edge-run, make supernode-status, ... call the standard target for that service.
 EDGE      = $(MAKE) --no-print-directory NAME=hmycelium_edge DIR=edge PKG=hmycelium_edge CONTRACT=mycelium_edge

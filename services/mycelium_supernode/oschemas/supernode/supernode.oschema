@@ -35,6 +35,8 @@ Status = {
   edges_all:   u64    # machines it knows the place of
   links:       u32    # other supernodes that answer
   others:      u32    # other supernodes on the list
+  detours:     u32    # of those that answer, how many only over another one: a part of the internet is broken
+  faster:      u32    # of those that answer, how many over another one because that is faster
   all_told:    bool   # each other one knows all machines that are here
   fast:        [FastInterface]
   trouble:     str    # "" = all goes well
@@ -46,6 +48,10 @@ SupernodeLink = {
   area:      str
   up:        bool
   told:      bool  # it knows all machines that are here
+  over?:     u32   # the next supernode on the way there; ?=straight
+  steps:     u8    # links on the way there, 1 to 3; 0 = no answer
+  ms:        u32   # there and back; 0 = not known yet
+  straight_ms: u32 # there and back without another one between; 0 = that does not work, or is not known yet
 }
 
 # Packets since it was switched on

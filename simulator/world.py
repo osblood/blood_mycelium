@@ -11,8 +11,8 @@
     world.py after      and is all well again?
     world.py verdict    what was good and what was not; fails when something was not
 
-Each step writes /out/STEP.json. Homes are behind NAT, and all have the same addresses inside, as real ones. The services have no root on the
-machine itself, so here the supernodes pass packets on in the program and not in the kernel (that is in integration_test/supernodes.py)."""
+Each step writes /out/STEP.json. Homes are behind NAT, and all have the same addresses inside, as real ones. With SIM_FAST=1 the supernodes pass
+packets on in the kernel (XDP): only a container of root may do that."""
 import concurrent.futures as cf, glob, json, math, os, random, re, signal, statistics as st, subprocess as sp, sys, time
 
 OUT, BIN, SIM = "/out", "/sim/bin", "/sim/run"
@@ -22,6 +22,10 @@ FAR = {(0, 1): 45, (0, 2): 90, (0, 3): 95, (0, 4): 135, (1, 2): 80, (1, 3): 60, 
 # One way in ms, Mbit/s from it and to it, packets that wait at most, and loss in %: a supernode, an edge in the open, a home.
 SUPER, OPEN, HOME = (0.3, 1000, 1000, 2000, 0), (1, 500, 500, 1500, 0), (5, 50, 250, 500, 0.02)
 FAR_LOSS = 0.01
+FAST = os.environ.get("SIM_FAST") == "1"
+# What XDP sends does not wait in the queue of the cable, so then the whole way to and from a supernode is made on the other end.
+if FAST: SUPER_IN, SUPER_OUT = 2 * SUPER[0], 0
+else: SUPER_IN = SUPER_OUT = SUPER[0]
 PER_REGION = dict(supers=4, houses=3, in_house=4, lone=4, open=4)
 random.seed(1)
 
@@ -83,7 +87,7 @@ def up():
         """A node or a home on the router of its region."""
         R, sub = "r%d" % r, "10.%d.%d" % (10 + r, k); ms, out, back, room, loss = how
         cable(n, "wan", R, n); ip(R, "addr add %s.1/30 dev %s" % (sub, n), "link set %s up" % n); ip(n, "addr add %s.2/30 dev wan" % sub, "link set wan up", "route add default via %s.1" % sub)
-        slow(n, "wan", ms, out, room, loss); slow(R, n, ms, back, room, loss)
+        sup = how is SUPER; slow(n, "wan", SUPER_OUT if sup else ms, out, room, loss); slow(R, n, SUPER_IN if sup else ms, back, room, loss)
     each(lambda n: hang(n, W[n]["region"], W[n]["k"], SUPER if W[n]["kind"] == "super" else OPEN), [n for n in NODES if not W[n]["home"]])
     def house(h):
         hang(h, int(h[1]), 21 + int(h[2]), HOME)
@@ -97,6 +101,12 @@ def up():
         h = W[n]["home"]; cable(n, "wan", h, n); ip(h, "link set %s master lan" % n, "link set %s up" % n)
         ip(n, "addr add %s/24 dev wan" % W[n]["ip"], "link set wan up", "route add default via 192.168.1.1")
     each(room, [n for n in NODES if W[n]["home"]])
+    # Linux leaves packets of XDP waiting at the end of a virtual cable, unless there is a program of XDP there too. A real card does not need it.
+    if FAST:
+        for r in range(5):
+            c = sp.Popen(["nsenter", "--net=" + net("r%d" % r), BIN + "/hmycelium_supernode", "cable", ",".join(s for s in SUPERS if W[s]["region"] == r)], env=dict(os.environ, HOME="/root", USER="root"), stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT, text=True, start_new_session=True)
+            said = c.stdout.readline().strip()
+            if said != "ready": raise SystemExit("cable: " + said)
     print("%d networks, %d nodes, in %.1f s" % (len(places), len(NODES), time.time() - t))
 
 # --- traffic
@@ -194,6 +204,7 @@ def start():
     wait_for("each has a key", lambda n: state(n).get("key"), NODES, 60)
     keep("keys", {n: dict(key=s["key"], address=s["address"]) for n, s in each(state, NODES).items()})
     each(lambda n: ask(n, "set", "interface", "sn0"), EDGES)
+    if FAST: each(lambda n: ask(n, "set", "fast", "wan"), SUPERS)
     first = [s for s in SUPERS if s != LATE]; give(SUPERS, first); t = time.time(); give(EDGES, first)
     two = wait_for("each edge has two supernodes", has_two, EDGES, 60); told = wait_for("each supernode knows all edges", knows_all(len(first) - 1), first, 60)
     s = each(state, EDGES); keys = had("keys"); here = {"s%d" % s[e]["supernode"] for e in EDGES}

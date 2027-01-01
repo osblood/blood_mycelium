@@ -107,9 +107,9 @@ priv fn view_of(x: supernode_net.Super, s: supernode.Settings, fast: Fast, untak
     let up: u32 = 0
     for k in s.supernodes {
         if k.number == x.number { continue }
-        let (is_up, told) = x.about(k.number)
-        if is_up { up += 1 }
-        links.push(supernode.SupernodeLink { number: k.number, endpoint: k.endpoint.clone(), area: k.area.clone(), up: is_up, told })
+        let a = x.about(k.number)
+        if a.up { up += 1 }
+        links.push(supernode.SupernodeLink { number: k.number, endpoint: k.endpoint.clone(), area: k.area.clone(), up: a.up, told: a.told, over: a.over, steps: a.links, ms: a.ms, straight_ms: a.straight_ms })
     }
     let bad: str = ""
     for f in fast.at { if !f.on { bad = "the kernel does not do its part at ${f.name}: ${f.trouble}" } }
@@ -119,7 +119,7 @@ priv fn view_of(x: supernode_net.Super, s: supernode.Settings, fast: Fast, untak
     View {
         status: supernode.Status {
             on: true, key: x.me.public.text(), address: x.me.public.address.text(), number: .Some(x.number), port: .Some(s.port), edges_here: x.near_edges().to_u32(), edges_all: x.relay.edges(),
-            links: up, others: links.len().to_u32(), all_told: x.all_told(), fast: fast.at.clone(), trouble: bad,
+            links: up, others: links.len().to_u32(), detours: x.detours().0.to_u32(), faster: x.faster().to_u32(), all_told: x.all_told(), fast: fast.at.clone(), trouble: bad,
         },
         links,
         traffic: supernode.Traffic { by_program: r.relayed, by_kernel: k.relayed, to_program: k.to_program, bad: r.bad_tag + k.bad_tag, lost: r.no_edge + k.no_edge, too_far: r.hops + k.hops, rows_in: c.rows_in, rows_bad: c.rows_bad, rows_out: c.rows_out },
