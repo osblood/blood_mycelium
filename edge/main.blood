@@ -14,7 +14,7 @@ priv const OWN: str = "
   traffic [--json]          what was sent, came and was refused
   ping ADDRESS              there and back
   settings                  what the edge was told to do
-  set NAME VALUE            change one: on, port, discovery, interface, allow_all
+  set NAME VALUE            change one: on, port, discovery, tcp, interface, allow_all
   allow ADDRESS             this machine may talk with us; counts after `set allow_all off`
   refuse ADDRESS            not any more
 
@@ -69,7 +69,10 @@ priv fn attend(server: rpcbin.Server, folder: str) -> u8
     // Before the first task: a thread that is there already would not hold the signal back.
     let watch = rpcbin.stop_signals()?
     defer { std.sys.Signals.close(move watch) ?? () }
-    let first = node_program.kept(folder, first_settings())?
+    let begin = first_settings()
+    // A new edge knows our supernodes, so that it works at once. Not one of a test.
+    if server.service == NAME { begin.supernodes = [edge.Supernode { number: k.number, key: k.public.text(), endpoint: k.at.text(), area: k.area.clone() } for k in node_program.built_in()] }
+    let first = node_program.kept(folder, begin)?
     let _ = plan(first)?
     let secret = node_program.kept_secret(folder)?
     let .Some(me) = edge_seal.identity_of(secret) else { fail node_program.broken("the secret is no secret of a node") }

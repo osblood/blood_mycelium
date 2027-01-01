@@ -8,6 +8,9 @@ Supernode = {
   area:      str  # for people, such as europe; "" = not said
 }
 
+# auto = UDP, and TCP when no supernode answers over UDP; always and never are for who knows better
+TcpUse = "auto" | "always" | "never"
+
 # What the edge is told to do. It is kept, and used at each start
 Settings = {
   on:          bool         # false = not in the network, no interface
@@ -17,6 +20,7 @@ Settings = {
   supernodes:  [Supernode]  # all that there are; [] = only the own network
   allow_all:   bool         # true = everybody may talk with this machine
   allowed:     [str]        # whole addresses of who may, when allow_all is false; [] = nobody
+  tcp?:        TcpUse       # whether it goes to its supernodes over TCP; ?=auto
 }
 
 # Who this machine is, and whether all goes well
@@ -28,6 +32,7 @@ Status = {
   attached:          bool  # a supernode has it, so all others can reach it
   supernode?:        u32   # number of that one; ?=none
   supernode_us?:     u64   # microseconds there and back; ?=none
+  over_tcp:          bool  # it goes to its supernodes over TCP, as UDP does not work here or it was told to
   ready:             u32   # links with supernodes; the second is for when the first is gone
   neighbours:        u32   # machines on the own network
   trouble:           str   # "" = all goes well

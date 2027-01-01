@@ -54,7 +54,7 @@ def one(fast):
     out, cable = {}, None; who = "kernel" if fast else "app"; clean()
     docker("network", "create", MARK)
     for n in NODES:
-        docker("run", "-d", "--name", MARK + "_" + n, "--hostname", n, "--network", MARK, "--privileged", "--init", "--device", "/dev/net/tun", "-v", TOP + "/target:/app:ro", IMAGE, "sh", "-c", "exec %s --server" % app(n) if n in SUPERS else "iperf3 -s -D; exec %s --server" % app(n))
+        docker("run", "-d", "--name", MARK + "_" + n, "--hostname", n, "--network", MARK, "-e", "MYCELIUM_TEST_NAME=test_iperf", "--privileged", "--init", "--device", "/dev/net/tun", "-v", TOP + "/target:/app:ro", IMAGE, "sh", "-c", "exec %s --server" % app(n) if n in SUPERS else "iperf3 -s -D; exec %s --server" % app(n))
         IP[n] = docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", MARK + "_" + n).strip()
     try:
         if fast:

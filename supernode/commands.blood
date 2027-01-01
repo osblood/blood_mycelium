@@ -20,7 +20,7 @@ priv fn way_of(k: supernode.SupernodeLink) -> str {
 priv fn say_status(s: supernode.Status) -> u8 needs { std.sys.Stdio } {
     node_program.show([["key", s.key.clone()], ["address", s.address.clone()]])
     if s.on {
-        node_program.show([["number", "${s.number ?? 0}"], ["port", "${s.port ?? 0}"], ["machines", "${s.edges_here} here, ${s.edges_all} in all"], ["supernodes", "${s.links} of ${s.others} others answer${if s.all_told { "" } else { ", not all know our machines yet" }}"]])
+        node_program.show([["number", "${s.number ?? 0}"], ["port", "${s.port ?? 0}${if s.tcp { ", UDP and TCP" } else { ", UDP" }}"], ["machines", "${s.edges_here} here${if s.tcp_here > 0 { ", ${s.tcp_here} of them over TCP" } else { "" }}, ${s.edges_all} in all"], ["supernodes", "${s.links} of ${s.others} others answer${if s.all_told { "" } else { ", not all know our machines yet" }}"]])
         if s.detours + s.faster > 0 { node_program.show([["over others", "${s.detours} as the straight way is broken, ${s.faster} as that is faster"]]) }
         for f in s.fast { command_line.say("fast        ${f.name}: ${if !f.on { f.trouble.clone() } else if f.in_driver { "in the driver" } else { "after the driver, which is slower" }}") }
     } else if s.trouble.is_empty() { command_line.say("off") }

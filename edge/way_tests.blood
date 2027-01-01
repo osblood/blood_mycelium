@@ -1,0 +1,26 @@
+namespace hmycelium_edge
+
+test "UDP first, TCP when nobody answers, and back when UDP works again" {
+    let w = Way {}
+    assert !w.next(.Auto, false, false, 2900) && w.next(.Auto, false, false, 3000) && w.tcp
+    // It works over TCP, and looks after 5 seconds, then after 10.
+    assert !w.next(.Auto, true, false, 3100) && !w.looks(7900) && w.looks(8000) && !w.looks(17900) && w.looks(18000)
+    assert w.next(.Auto, true, true, 18100) && !w.tcp
+    // UDP does not last: back to TCP, and the next look is much later.
+    assert !w.next(.Auto, false, false, 21000) && w.next(.Auto, false, false, 21100) && w.tcp
+    assert !w.looks(21100 + LOOK_MOST) && w.looks(21100 + 2 * LOOK_MOST)
+    // UDP stays good: all is forgotten.
+    assert w.next(.Auto, true, true, 200000) && !w.next(.Auto, true, false, 200000 + LOOK_MOST)
+    assert w.next(.Auto, false, false, 300000) && w.looks(300000 + LOOK_FIRST)
+}
+test "neither works: one after the other" {
+    let w = Way {}
+    let changes: u64 = 0
+    for i in 1..121 { if w.next(.Auto, false, false, i.to_i64() * 100) { changes += 1 } }
+    assert changes == 4
+}
+test "always and never" {
+    let w = Way {}
+    assert w.next(.Always, false, false, 1) && w.tcp && !w.next(.Always, false, false, 90000)
+    assert w.next(.Never, true, false, 90001) && !w.tcp && !w.next(.Never, false, false, 190000)
+}

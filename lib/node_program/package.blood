@@ -1,7 +1,7 @@
 /// What the services of an edge and of a supernode share: their socket, the clock, what they keep, the list of supernodes, and their words.
 Package {
     name: "node_program"
-    ffi: Ffi { symbols: ["node_*"], common: Link { c_sources: ["udp.c", "card.c"] } }
+    ffi: Ffi { symbols: ["node_*"], common: Link { c_sources: ["udp.c", "card.c", "tcp.c"] } }
     deps: [
         Dep { name: "rpcbin", source: .Path { path: "../rpcbin" } },
         Dep { name: "command_line", source: .Path { path: "../command_line" } },

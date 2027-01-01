@@ -76,6 +76,8 @@ pub struct Edge {
     priv row: Option<Row> = .None, priv signed_at: i64 = 0, pub counter: u64 = 0,
     /// Packets for the network, ready to send: see `send_many`. And those for the machine, each with its length before it: see `hear_many`.
     pub wire: Vec<u8> = [], pub wire_len: u64 = 0, pub plain: Vec<u8> = [], pub plain_len: u64 = 0, priv bulk: edge_seal.Bulk = edge_seal.bulk(), priv open: Vec<Opening> = [],
+    /// Other places where a supernode may be, and whether one of them answered: see `try_there`.
+    priv there: Vec<fast_relay.Endpoint> = [], pub answered_there: bool = false,
     priv nonce: u64 = 0, priv probed: i64 = 0, priv closer_at: i64 = 0, priv listed: i64 = 0, priv called: i64 = 0, priv moved: i64 = 0, priv calls_made: u64 = 0, priv tokens: u64 = NEW_PEERS_A_SECOND, priv filled: i64 = 0,
 }
 /// A packet that the threads open: of which peer, its number, where its text comes, and from where it came straight.
@@ -99,7 +101,7 @@ pub fn Edge.set_known(mut e: Edge, all: Vec<Known>) needs { edge_seal.Crypto } {
     let i: u64 = 0
     while i < e.links.len() {
         let there = false
-        for f in e.far { if f.known.number == e.links[i].number && f.known.public.address == e.links[i].address { there = true } }
+        for f in e.far { if f.known.number == e.links[i].number && f.known.public.address == e.links[i].address && f.known.at == e.links[i].at { there = true } }
         if there { i += 1 } else { e.drop_link(i) }
     }
 }
@@ -179,6 +181,7 @@ pub fn Edge.hear(mut e: Edge, from: fast_relay.Endpoint, m: [u8]) needs { edge_s
         fast_relay.DIRECT => e.hear_edge(h, body, .Some(from)),
         fast_relay.LINK => for i in 0..e.links.len() { if e.links[i].number == h.from && e.links[i].at == from { e.hear_link(i, body); return () } },
         fast_relay.PROBED => if body.len == 16 && std.bytes.load_u64_be(body, 0) == e.nonce {
+            if e.there.contains(from) { e.answered_there = true }
             for i in 0..e.far.len() { if e.far[i].known.at == from { e.far[i].heard = e.now; e.far[i].us = std.num.max(e.us - std.bytes.load_u64_be(body, 8).to_i64(), 1); e.far[i].best = if e.far[i].best == 0 { e.far[i].us } else { std.num.min(e.far[i].best, e.far[i].us) } } }
         },
         fast_relay.CALL => e.hear_call(from, body, true),
@@ -467,11 +470,18 @@ priv fn Edge.probe(mut e: Edge) {
     let at = (e.nonce ^ e.us.to_u64()) % n
     for k in 0..PROBES / 2 { e.probe_one((at + k) % n) }
 }
-priv fn Edge.probe_one(mut e: Edge, k: u64) {
+/// Asks at these places too, without using them: whether UDP works, for an edge that goes over TCP.
+pub fn Edge.try_there(mut e: Edge, all: Vec<fast_relay.Endpoint>) {
+    e.there = all.clone()
+    e.answered_there = false
+    for at in all { e.probe_at(at) }
+}
+priv fn Edge.probe_one(mut e: Edge, k: u64) { e.probe_at(e.far[k].known.at) }
+priv fn Edge.probe_at(mut e: Edge, at: fast_relay.Endpoint) {
     let b = std.bytes.Bytes.with_capacity(16)
     b.push_u64_be(e.nonce)
     b.push_u64_be(e.us.to_u64())
-    e.out.push(Out { to: e.far[k].known.at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.PROBE, dst: edge_seal.Address {}, src: edge_seal.Address {} }, fast_relay.TagKey {}, b.view_of()) })
+    e.out.push(Out { to: at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.PROBE, dst: edge_seal.Address {}, src: edge_seal.Address {} }, fast_relay.TagKey {}, b.view_of()) })
 }
 /// The closest one that answered, is not in use, and did not fail just now.
 priv fn Edge.closest(e: Edge) -> Option<u64> {

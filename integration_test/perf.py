@@ -9,7 +9,7 @@ OLD = {}
 def start():
     I.clean(); I.docker("network", "create", MARK)
     for n in I.NODES:
-        I.docker("run", "-d", "--name", MARK + "_" + n, "--hostname", n, "--network", MARK, "--privileged", "--init", "--device", "/dev/net/tun", "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "-v", TOP + "/target:/app:ro", I.IMAGE, "sh", "-c", "exec %s --server" % I.app(n) if n in I.SUPERS else "iperf3 -s -D; exec %s --server" % I.app(n))
+        I.docker("run", "-d", "--name", MARK + "_" + n, "--hostname", n, "--network", MARK, "-e", "MYCELIUM_TEST_NAME=test_iperf", "--privileged", "--init", "--device", "/dev/net/tun", "--sysctl", "net.ipv6.conf.all.disable_ipv6=0", "-v", TOP + "/target:/app:ro", I.IMAGE, "sh", "-c", "exec %s --server" % I.app(n) if n in I.SUPERS else "iperf3 -s -D; exec %s --server" % I.app(n))
         I.IP[n] = I.docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", MARK + "_" + n).strip()
     I.until("all have a key", lambda: all(I.state(n).get("key") for n in I.NODES))
     for n in I.NODES: x = I.state(n); I.KEY[n], I.ADDR[n] = x["key"], x["address"]

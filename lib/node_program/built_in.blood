@@ -1,0 +1,8 @@
+/// The supernodes that every new edge knows, until the ledger has the list. `hmycelium_edge supernodes FILE` takes others in their place.
+namespace node_program
+
+priv const BUILT_IN: str = "
+1 2077c8d7816e3c773a4e3124bc4f37833655e2e1153ef448f78dd8d5238425cad30233221543f9a86286230fe0d6f5db7189c1e697102ea9a130d4fe2ba07f5e 65.108.64.21:9660 europe
+2 b0e49fa51b14ada63b2077e9c1b8b09932058eecbcbab613dda76e9cfca0fe209941f5bdf5420a991a7087b707efe1d79745410b865bf47f6b45179c1ff27017 65.108.64.21:9662 europe
+"
+pub fn built_in() -> Vec<supernode_net.Known> { list_in(BUILT_IN) catch { Wrong { .. } => [] } }

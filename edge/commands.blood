@@ -15,7 +15,7 @@ priv fn say_status(s: edge.Status) -> u8 needs { std.sys.Stdio } {
     if s.on {
         node_program.show([
             ["key", s.key.clone() ?? ""], ["address", s.address.clone() ?? ""], ["port", "${s.port ?? 0}"],
-            ["supernode", if s.supernode is .Some(n) { "$n${if s.supernode_us is .Some(us) { ", ${node_program.millis(us)} ms" } else { "" }}${if s.attached { "" } else { ", it does not have us yet" }}" } else { "none" }],
+            ["supernode", if s.supernode is .Some(n) { "$n${if s.supernode_us is .Some(us) { ", ${node_program.millis(us)} ms" } else { "" }}${if s.over_tcp { ", over TCP" } else { "" }}${if s.attached { "" } else { ", it does not have us yet" }}" } else { "none" }],
             ["ready", "${s.ready}"], ["neighbours", "${s.neighbours}"], ["interface", if s.interface.is_empty() { "none: no program can use the network" } else { "${s.interface} ${if s.interface_up { "is up" } else { "is not up" }}" }],
         ])
     } else { command_line.say("off") }
@@ -46,7 +46,7 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { edge.EdgeApi, std.sys.Stdio, s
         "ping" if n == 2 => { let r = edge.EdgeApi.ping(edge.Ping { to: args[1].clone(), wait_secs: 5 })?; command_line.say("there and back in ${node_program.millis(r.us)} ms, ${if r.straight { "straight" } else { "over a supernode" }}") },
         "settings" if n == 1 => {
             let s = edge.EdgeApi.settings_get()?
-            node_program.show([["on", "${s.on}"], ["port", "${s.port}"], ["discovery", "${s.discovery}"], ["interface", node_program.or_none(s.interface)], ["supernodes", "${s.supernodes.len()}"]])
+            node_program.show([["on", "${s.on}"], ["port", "${s.port}"], ["discovery", "${s.discovery}"], ["tcp", match s.tcp ?? .Auto { .Auto => "auto", .Always => "always", .Never => "never" }], ["interface", node_program.or_none(s.interface)], ["supernodes", "${s.supernodes.len()}"]])
             say_allowed(s)
         },
         "set" if n == 3 => {
@@ -56,6 +56,7 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { edge.EdgeApi, std.sys.Stdio, s
                 "port" => s.port = node_program.count(args[2], 65535)?.to_u16(),
                 "discovery" => s.discovery = node_program.yes(args[2])?,
                 "interface" => s.interface = if args[2] == "-" { "" } else { args[2].clone() },
+                "tcp" => s.tcp = .Some(match args[2] { "auto" => .Auto, "always" => .Always, "never" => .Never, _ => fail node_program.wrong("`${args[2]}`: say auto, always or never") }),
                 "allow_all" => s.allow_all = node_program.yes(args[2])?,
                 _ => return .None,
             }

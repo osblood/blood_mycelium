@@ -1,5 +1,7 @@
 namespace node_program
 
+test "the supernodes that are built in are good ones" { assert !built_in().is_empty() && built_in()[0].number == 1 }
+
 test "endpoints and the list of supernodes" {
     assert endpoint_in("10.1.2.3:9660") is .Some(e) && e.text() == "10.1.2.3:9660"
     assert endpoint_in("[2a01:4f8::1]:9") is .Some(e) && e.text() == "[2a01:4f8::1]:9"

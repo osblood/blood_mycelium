@@ -11,7 +11,7 @@ Supernode = {
 # What the supernode is told to do. It is kept, and used at each start
 Settings = {
   on:          bool
-  port:        u16          # its port (UDP), the one that stands in the list
+  port:        u16          # its port (UDP and TCP), the one that stands in the list
   fast:        [str]        # network interfaces where the kernel passes packets on (XDP); needs root on Linux. [] = the program does it
   supernodes:  [Supernode]  # all that there are, with this one
 }
@@ -31,6 +31,8 @@ Status = {
   address:     str
   number?:     u32    # ?=it is not on the list, so it does nothing
   port?:       u16    # ?=off
+  tcp:         bool   # machines can come over TCP too, at the same port
+  tcp_here:    u32    # machines that came over TCP
   edges_here:  u32    # machines with a link to this one
   edges_all:   u64    # machines it knows the place of
   links:       u32    # other supernodes that answer

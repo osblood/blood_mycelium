@@ -44,6 +44,9 @@ priv fn round(me: edge_seal.Identity, number: u32, first: supernode.Settings, ve
     let fd = node_program.Udp.open(first.port.to_i32())
     if fd < 0 { return if fd == -98 { "port ${first.port} is taken" } else { "port ${first.port} cannot be used: error ${-fd}" } }
     defer mycelium_node.Wires.shut(fd)
+    // Without TCP it still does its work, and says so.
+    let tcp = node_program.Udp.tcp_open(first.port.to_i32())
+    defer node_program.Udp.tcp_close(tcp)
     let poll = mycelium_node.Wires.poll_new()
     defer mycelium_node.Wires.shut(poll)
     let _ = mycelium_node.Wires.watch(poll, fd, 1, 0)
@@ -80,7 +83,7 @@ priv fn round(me: edge_seal.Identity, number: u32, first: supernode.Settings, ve
         if fast.h > 0 && !x.relay.changes.is_empty() { untaken += x.relay.to_kernel(fast.h) }
         if !due && !fresh { continue }
         let show = fresh || x.now - shown >= 500
-        let v: Option<View> = if show { .Some(view_of(x, s, fast, untaken)) } else { .None }
+        let v: Option<View> = if show { .Some(view_of(x, s, fast, untaken, tcp)) } else { .None }
         if show { shown = x.now }
         let at = seen
         // Not now when somebody is keeping a change: packets go first.
@@ -102,7 +105,7 @@ priv fn round(me: edge_seal.Identity, number: u32, first: supernode.Settings, ve
     x.close()
     ""
 }
-priv fn view_of(x: supernode_net.Super, s: supernode.Settings, fast: Fast, untaken: u64) -> View needs { fast_relay.Kernel } {
+priv fn view_of(x: supernode_net.Super, s: supernode.Settings, fast: Fast, untaken: u64, tcp: i64) -> View needs { fast_relay.Kernel, node_program.Udp } {
     let links: Vec<supernode.SupernodeLink> = []
     let up: u32 = 0
     for k in s.supernodes {
@@ -111,14 +114,14 @@ priv fn view_of(x: supernode_net.Super, s: supernode.Settings, fast: Fast, untak
         if a.up { up += 1 }
         links.push(supernode.SupernodeLink { number: k.number, endpoint: k.endpoint.clone(), area: k.area.clone(), up: a.up, told: a.told, over: a.over, steps: a.links, ms: a.ms, straight_ms: a.straight_ms })
     }
-    let bad: str = ""
+    let bad: str = if tcp > 0 { "" } else if tcp == -98 { "nobody can come over TCP: port ${s.port} is taken" } else { "nobody can come over TCP: error ${-tcp}" }
     for f in fast.at { if !f.on { bad = "the kernel does not do its part at ${f.name}: ${f.trouble}" } }
     if untaken > 0 { bad = "the kernel did not take $untaken changes: start the supernode again" }
     if !links.is_empty() && up == 0 { bad = "no other supernode answers" }
     let (r, c, k) = (x.relay.counts, x.counts, kernel_counts_of(fast))
     View {
         status: supernode.Status {
-            on: true, key: x.me.public.text(), address: x.me.public.address.text(), number: .Some(x.number), port: .Some(s.port), edges_here: x.near_edges().to_u32(), edges_all: x.relay.edges(),
+            on: true, key: x.me.public.text(), address: x.me.public.address.text(), number: .Some(x.number), port: .Some(s.port), tcp: tcp > 0, tcp_here: node_program.Udp.tcp_up(tcp).to_u32(), edges_here: x.near_edges().to_u32(), edges_all: x.relay.edges(),
             links: up, others: links.len().to_u32(), detours: x.detours().0.to_u32(), faster: x.faster().to_u32(), all_told: x.all_told(), fast: fast.at.clone(), trouble: bad,
         },
         links,

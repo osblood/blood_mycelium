@@ -13,6 +13,11 @@ pub shareable extern service Udp {
     pub fn card(name: [u8]) -> i32 = "node_card"
     pub fn card_read(fd: i32, mut out: [u8]) -> i64 = "node_card_read"
     pub fn card_write(fd: i32, packets: [u8]) -> i32 = "node_card_write"
+    /// The same packets over TCP: see tcp.c. Less than 0: why not.
+    pub fn tcp_open(port: i32) -> i64 = "node_tcp_open"
+    priv fn tcp_to(app: i32, ends: [u8], mut ports: [u8]) -> i64 = "node_tcp_to"
+    pub fn tcp_up(bridge: i64) -> i32 = "node_tcp_up"
+    pub fn tcp_close(bridge: i64) = "node_tcp_close"
     pub fn us() -> i64 = "node_us"
     pub fn wall() -> i64 = "node_wall"
     priv fn make(path: [u8], bytes: [u8]) -> i32 = "node_keep"
@@ -47,6 +52,21 @@ pub fn send_all(fd: i32, all: Vec<supernode_net.Out>) needs { Udp } {
         b.push_bytes(o.bytes)
     }
     let _ = Udp.send(fd, b.view_of())
+}
+
+/// An edge holds so many supernodes ready over TCP, each with a port of its own.
+priv const OVER_TCP: u64 = 64
+/// The same supernodes, each reached over TCP: the edge at `port` sends to the bridge, which is then to be closed. 0: there is none, and the list is empty.
+pub fn over_tcp(all: Vec<supernode_net.Known>, port: u16) -> (i64, Vec<supernode_net.Known>) needs { Udp } {
+    let out = [k.clone() for k in all.slice(0, std.num.min(all.len(), OVER_TCP))]
+    if out.is_empty() { return (0, out) }
+    let ends = std.bytes.Bytes.with_capacity(out.len() * 18)
+    for k in out { ends.push_u64_be(k.at.hi); ends.push_u64_be(k.at.lo); ends.push_u16_be(k.at.port) }
+    let ports: Vec<u8> = Vec.filled(out.len() * 2, 0u8)
+    let h = Udp.tcp_to(port.to_i32(), ends.view_of(), mut ports)
+    if h <= 0 { return (0, []) }
+    for i in 0..out.len() { out[i].at = fast_relay.Endpoint { lo: 0xffff7f000001, port: std.bytes.load_u16_be(ports, i * 2) } }
+    (h, out)
 }
 
 /// A number, when it is not more than `most`.

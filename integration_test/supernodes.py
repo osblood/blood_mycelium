@@ -86,6 +86,7 @@ def one(fast):
     give(SUPERS + EDGES, SUPERS[:2])
     until("all edges have a supernode, and a second one ready", lambda: all(attached(e) for e in EDGES), 15)
     if fast: check("the kernel does it", all(f["on"] for s in SUPERS[:2] for f in state(s)["fast"]), str(state("s0")["fast"]))
+    check("over UDP, as that works", not any(state(e).get("over_tcp") for e in EDGES))
     until("the three in one house found each other", lambda: all(around(e) == 2 for e in HOUSE) and all(around(e) == 0 for e in ALONE), 10)
     ping("e4", "e5", 3, 0.3)
     # A third supernode comes, while two edges talk.
@@ -142,10 +143,28 @@ print(n, *seen)"""] + secret, stdout=subprocess.PIPE, text=True)
     until("with internet all find a supernode again", lambda: all(attached(e) for e in EDGES), 40)
     ping("e1", "e5", 3, 0.3); check("and each other", ping("e1", "e5")[0] == 3 and ping("e5", "e3", 5, 0.3)[0] >= 3)
     speed()
+    tcp()
     check("a wrong setting is refused, and changes nothing", "is not an address" in ask("e1", "allow", "::1") and "at most 15" in ask("e1", "set", "interface", "a/b") and state("e1")["interface"] == "sn0")
     check("all stop when asked, and leave no socket", all([stop(n) == 0 for n in list(running)]) and not any(os.path.exists("/root/hero/var/sockets/local/%s/rpc_bin.sock" % name(n)) for n in NODES))
-def speed():
-    for a, b, what in (("e4", "e5" , "over supernodes"), ("e1", "e2", "straight")):
+def tcp():
+    """A network that lets no UDP out, as in some hotels and offices."""
+    wall = lambda how: inside("net", "iptables -%s FORWARD -p udp -s %s -j DROP" % (how, IP["e4"]))
+    over = lambda e: state(e).get("over_tcp") and attached(e)
+    until("all go over UDP", lambda: all(attached(e) and not state(e).get("over_tcp") for e in EDGES), 30)
+    wall("I"); until("e4 may send no UDP any more, and goes over TCP", lambda: over("e4"), 20)
+    until("the supernodes see it", lambda: sum(state(x).get("tcp_here", 0) for x in SUPERS) == 2, 5)
+    ping("e4", "e5", 5, 0.3); n, us = ping("e4", "e5", 200, 0.01); m, _ = ping("e1", "e4", 20, 0.02)
+    check("it talks with the others, and they with it", n >= 199 and m >= 19, "%d of 200, %d us there and back" % (n, us))
+    for size in (1300, 20000): check("pings of %d bytes" % size, ping("e4", "e5", 20, 0.02, "-s %d" % size)[0] >= 19)
+    speed([("e4", "e5", "one of them over TCP")])
+    dead = SUPERS[home("e4")]; stop(dead, signal.SIGKILL)
+    until("its supernode was killed, and another has it, over TCP too", lambda: over("e4") or state("e4").get("over_tcp") and state("e4").get("attached") and SUPERS[home("e4")] != dead, 20); start(dead)
+    ask("e5", "set", "tcp", "always"); until("one that was told to goes over TCP", lambda: over("e5"), 20); check("both over TCP", ping("e4", "e5", 20, 0.05)[0] >= 15)
+    ask("e5", "set", "tcp", "never"); until("and over UDP again", lambda: not state("e5").get("over_tcp") and attached("e5"), 20)
+    wall("D"); until("UDP works again, and e4 finds that out", lambda: not state("e4").get("over_tcp") and attached("e4"), 90)
+    check("and nobody is there over TCP", ping("e4", "e5", 10, 0.1)[0] >= 9 and sum(state(x).get("tcp_here", 0) for x in SUPERS) == 0)
+def speed(pairs=(("e4", "e5" , "over supernodes"), ("e1", "e2", "straight"))):
+    for a, b, what in pairs:
         s = subprocess.Popen(["ip", "netns", "exec", ns(b), sys.executable, "-I", "-c", """
 import socket, time
 l = socket.socket(socket.AF_INET6); l.setsockopt(1, 2, 1); l.bind(('::', 5201)); l.listen(); c = l.accept()[0]; n = 0; t = time.time()
