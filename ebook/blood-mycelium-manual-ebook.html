@@ -2664,7 +2664,7 @@ nodes      12
 <span class="hl" style="--l:#323232;--d:#c0c5ce">hmycelium_supernode </span><span class="hl" style="--l:#a71d5d;--d:#b48ead">set </span><span class="hl" style="--l:#323232;--d:#c0c5ce">fast eth0   </span><span class="hl" style="--l:#969896;--d:#65737e"># the kernel passes packets on (XDP); Linux, needs root</span></code></pre>
 <p>With <code>fast</code> in a container, run <code>hmycelium_supernode cable NAME</code> on the machine too, for the other end of its virtual cable. Without it Linux lets packets wait for up to a second.</p>
 <p>When two supernodes do not reach each other, or only slowly, packets go over others by themselves: see <a href="#page-17">Ways over several supernodes</a>.</p>
-<p>How fast it is over the interface, with <code>iperf3</code>: <code>make test-iperf</code>.</p>
+<p>Measured with <code>iperf3</code> between containers on one machine: about 19 Gbit/s straight, and 2 to 9 Gbit/s over supernodes. The edge encrypts with two threads when there is much to do. A real line, and a smaller processor, give less. Try it: <code>make test-iperf</code>.</p>
 <h2 id="sec-74">Who can see what</h2>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -2741,7 +2741,7 @@ over others 4 as the straight way is broken, 2 as that is faster
 <p>Times are there and back. A step is a link between two supernodes: three steps are four supernodes. Programs get the same as <code>over</code>, <code>steps</code>, <code>ms</code> and <code>straight_ms</code> from the method <code>supernode_list</code>.</p>
 <h2 id="sec-80">Why nothing goes in circles</h2>
 <ul>
-<li>Each packet counts down, and the fifth supernode throws it away. <code>traffic</code> shows these as <code>too far</code>; it should stay 0.</li>
+<li>Each packet counts down, and the fifth supernode throws it away. <code>traffic</code> shows these as <code>too far</code>; it should stay close to 0. A few can come when an edge moves to another supernode while packets to it are on a way over four: the old one sends them on, and that is one too many. TCP sends them again.</li>
 <li>A supernode that passes on for another one takes a detour itself only when enough steps are left, and never back to where the packet came from.</li>
 <li>It offers a way only when that is short enough to be used.</li>
 </ul>

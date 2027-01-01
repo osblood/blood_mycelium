@@ -1401,7 +1401,16 @@ body.ev-open { overflow: hidden; }
 </table></div>
 <p>So it grows with the number of supernodes, and not with its square. The four in the middle also carry all packets between the halves: with so few, those are the limit.</p>
 <p>400 random networks were tested, with cables of all lengths, and with cables that break and heal: each way was found, and no packet went in a circle.</p>
-<h2 id="sec-38">What was tested</h2>
+<h2 id="sec-38">How fast an edge is</h2>
+<p>With <code>iperf3</code>, one TCP connection, two edges in containers that reach each other straight:</p>
+<figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;One TCP connection between two edges, Gbit/s (higher is better)&quot; height = 300 x = [&quot;One packet at a time&quot;, &quot;In pieces, one thread&quot;, &quot;In pieces, two threads&quot;] [[series]] name = &quot;Gbit/s&quot; data = [1.8, 15.7, 19.3]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;One TCP connection between two edges, Gbit/s (higher is better)&quot; height = 300 x = [&quot;One packet at a time&quot;, &quot;In pieces, one thread&quot;, &quot;In pieces, two threads&quot;] [[series]] name = &quot;Gbit/s&quot; data = [1.8, 15.7, 19.3]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">One TCP connection between two edges, Gbit/s (higher is better)</text><line x1="40" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="40" y1="265.5" x2="704" y2="265.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="269.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">5</text><line x1="40" y1="193" x2="704" y2="193" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="197" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">10</text><line x1="40" y1="120.5" x2="704" y2="120.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="124.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">15</text><line x1="40" y1="48" x2="704" y2="48" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="52" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">20</text><text x="150.7" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">One packet at a time</text><text x="372" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">In pieces, one thread</text><text x="593.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">In pieces, two threads</text><rect x="62.1" y="311.9" width="162.9" height="26.1" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="143.6" y="306.9" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">1.8</text><rect x="283.5" y="110.4" width="162.9" height="227.6" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="364.9" y="105.4" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">15.7</text><rect x="504.8" y="58.1" width="162.9" height="279.9" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="586.3" y="53.1" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">19.3</text></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;One TCP connection between two edges, Gbit/s (higher is better)&quot; height = 300 x = [&quot;One packet at a time&quot;, &quot;In pieces, one thread&quot;, &quot;In pieces, two threads&quot;] [[series]] name = &quot;Gbit/s&quot; data = [1.8, 15.7, 19.3]</figcaption></figure>
+<p><strong>Encryption was never what made it slow.</strong> It was 6% of the work. Nearly 90% was Linux, which handled each packet apart: once at the interface and once at the network.</p>
+<ol>
+<li><strong>Pieces.</strong> Linux now gives the edge up to 64 KB of one connection at once, and the edge cuts it in packets, as a network card does. Packets that leave go to Linux together, and what comes in is put together again. On the network nothing changed: each packet is as before, and sealed by itself. An older Linux, or a card that cannot do it, still gets them one by one.</li>
+<li><strong>Threads.</strong> After that, encryption and the code around it were two thirds of the work. So it is now done by two threads, when there are 24 packets or more at once. A thread gives each packet its number first, and looks for repeats afterwards, so the rules of the seal are the same.</li>
+</ol>
+<p>Four threads gave nothing more, and less on a busy machine: the first one waits for the slowest.</p>
+<h2 id="sec-39">What was tested</h2>
 <p>Twenty supernodes and a hundred edges together, with all that can go wrong: <a href="#page-8">Simulated</a>.</p>
 <p>TCP and UDP with <code>iperf3</code> over the interface, between containers: <a href="#page-9">iperf3</a>.</p>
 <p>With the real apps, on one machine:</p>
@@ -1470,7 +1479,7 @@ body.ev-open { overflow: hidden; }
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-39">The addresses are hidden</h2>
+<h2 id="sec-40">The addresses are hidden</h2>
 <p><strong>Who listens on the line to a supernode, or between two, does not see which addresses talk.</strong> The head of each packet is covered with the key of that line: both addresses, and the number of the session. Each supernode takes the cover off, looks where it goes, and puts on that of the next line.</p>
 <p>What it costs, in the kernel for one packet, without looking in the tables:</p>
 <figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;Processor time for the head of one packet, ns (lower is better)&quot; height = 300 x = [&quot;Checked only, as before&quot;, &quot;Addresses covered&quot;, &quot;And the session number (chosen)&quot;, &quot;The same with ChaCha20&quot;] [[series]] name = &quot;ns&quot; data = [65, 192, 324, 397]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;Processor time for the head of one packet, ns (lower is better)&quot; height = 300 x = [&quot;Checked only, as before&quot;, &quot;Addresses covered&quot;, &quot;And the session number (chosen)&quot;, &quot;The same with ChaCha20&quot;] [[series]] name = &quot;ns&quot; data = [65, 192, 324, 397]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">Processor time for the head of one packet, ns (lower is better)</text><line x1="40" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="40" y1="265.5" x2="704" y2="265.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="269.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">100</text><line x1="40" y1="193" x2="704" y2="193" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="197" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">200</text><line x1="40" y1="120.5" x2="704" y2="120.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="124.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">300</text><line x1="40" y1="48" x2="704" y2="48" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="52" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">400</text><text x="123" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Checked only, as before</text><text x="289" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Addresses covered</text><text x="455" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">And the session number</text><text x="455" y="367" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">(chosen)</text><text x="621" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">The same with ChaCha20</text><rect x="56.6" y="290.9" width="122.2" height="47.1" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="117.7" y="285.9" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">65</text><rect x="222.6" y="198.8" width="122.2" height="139.2" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="283.7" y="193.8" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">192</text><rect x="388.6" y="103.1" width="122.2" height="234.9" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="449.7" y="98.1" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">324</text><rect x="554.6" y="50.2" width="122.2" height="287.8" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="615.7" y="45.2" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">397</text></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;Processor time for the head of one packet, ns (lower is better)&quot; height = 300 x = [&quot;Checked only, as before&quot;, &quot;Addresses covered&quot;, &quot;And the session number (chosen)&quot;, &quot;The same with ChaCha20&quot;] [[series]] name = &quot;ns&quot; data = [65, 192, 324, 397]</figcaption></figure>
@@ -1482,7 +1491,7 @@ body.ev-open { overflow: hidden; }
 <li>on your own network, where packets go straight: there the head is open.</li>
 </ul>
 <p>A supernode itself sees the addresses, as it has to know where to send.</p>
-<h2 id="sec-40">At full size</h2>
+<h2 id="sec-41">At full size</h2>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -1513,11 +1522,11 @@ body.ev-open { overflow: hidden; }
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-41">What is not good yet</h2>
+<h2 id="sec-42">What is not good yet</h2>
 <ul>
 <li><strong>A supernode that starts has to check a million signatures: about two minutes on one core</strong> (calculated). More cores, or keeping the table on disk, makes that short.</li>
-<li><strong>XDP is faster than the app, but on virtual cables only when it has a processor of its own:</strong> see <a href="#page-9">iperf3</a>. With real cards it was not measured.</li>
-<li>The edge has one thread, and seals one packet at a time. It is the limit: about 2 Gbit/s, also straight to a neighbour.</li>
+<li><strong>Whether XDP is faster than the app on real network cards was not measured.</strong> Between containers the app is often faster, as Linux hands it up to 64 packets as one piece: see <a href="#page-9">iperf3</a>.</li>
+<li>The supernode does its work in the app with one thread.</li>
 <li>In a container, Linux lets packets of XDP wait unless the other end of the virtual cable has a program too: run <code>hmycelium_supernode cable NAME</code> on the machine.</li>
 <li>The kernel does IPv4 between supernodes. Over IPv6 the app does it, and that was not tested with real sockets.</li>
 <li>Anybody can connect to a supernode. There is no list of edges.</li>
@@ -1527,12 +1536,12 @@ body.ev-open { overflow: hidden; }
 
 </section>
 <section class="doc-page" id="page-8" data-title="Simulated: 20 supernodes and 100 edges">
-<h1 id="sec-42">Simulated: 20 supernodes and 100 edges</h1>
+<h1 id="sec-43">Simulated: 20 supernodes and 100 edges</h1>
 <p><strong>The real services, 14 things that happen to them, and 9,900 ways between edges: all of them work, and nothing stays broken.</strong> Written by <code>make simulate</code> on 1 January 2027.</p>
 <p>Everything runs in one container, without root on the machine: 120 nodes, each in a network of its own, on a small internet with five regions. Flows of hero_reflex start it and go through the steps, over hero_system_sal.</p>
 <pre><code class="language-bash"><span class="hl" style="--l:#323232;--d:#c0c5ce">make simulate        </span><span class="hl" style="--l:#969896;--d:#65737e"># seven minutes. It writes this page again</span>
 <span class="hl" style="--l:#323232;--d:#c0c5ce">make simulate</span><span class="hl" style="--l:#323232;--d:#c0c5ce">-</span><span class="hl" style="--l:#323232;--d:#c0c5ce">fast   </span><span class="hl" style="--l:#969896;--d:#65737e"># the same as root, with the relay in the kernel</span></code></pre>
-<h2 id="sec-43">The small internet</h2>
+<h2 id="sec-44">The small internet</h2>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -1570,7 +1579,7 @@ body.ev-open { overflow: hidden; }
 </tbody>
 </table></div>
 <p>In three homes of each region there are four edges, in the others one. All homes have the same addresses inside, as real ones. Measured without our network on it, a way took at most 0.2 ms more or less than it should.</p>
-<h2 id="sec-44">When all goes well</h2>
+<h2 id="sec-45">When all goes well</h2>
 <p>Each edge sends to each of the 99 others at the same time.</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -1587,31 +1596,31 @@ body.ev-open { overflow: hidden; }
 <td>in one home</td>
 <td>180</td>
 <td>0.0 ms</td>
-<td>0.4 ms</td>
+<td>0.6 ms</td>
 <td>0.000%</td>
 </tr>
 <tr>
 <td>in one region</td>
 <td>1,720</td>
 <td>10.7 ms</td>
-<td>11.4 ms</td>
-<td>0.037%</td>
+<td>11.7 ms</td>
+<td>0.015%</td>
 </tr>
 <tr>
 <td>far apart</td>
 <td>8,000</td>
 <td>93.4 ms</td>
 <td>161.3 ms</td>
-<td>0.036%</td>
+<td>0.045%</td>
 </tr>
 </tbody>
 </table></div>
 <ul>
 <li><strong>The way over supernodes takes 1.3 ms more than the shortest way there is</strong>, and at most 1.6 ms more.</li>
-<li>What is lost, 0.035% of 297,000 packets, is what the cables themselves lose. No supernode dropped one, and nothing came twice.</li>
+<li>What is lost, 0.039% of 297,000 packets, is what the cables themselves lose. No supernode dropped one, and nothing came twice.</li>
 <li>All edges had two supernodes 2.0 seconds after they got the list. In each home all found each other, and talk without leaving it.</li>
 </ul>
-<h2 id="sec-45">What it costs</h2>
+<h2 id="sec-46">What it costs</h2>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -1624,27 +1633,27 @@ body.ev-open { overflow: hidden; }
 <tr>
 <td>Processor when nobody sends, of one core</td>
 <td>0.03%</td>
-<td>0.07%</td>
+<td>0.11%</td>
 </tr>
 <tr>
 <td>Sent when nobody sends</td>
 <td>2.4 kbit/s</td>
-<td>41.5 kbit/s</td>
+<td>41.3 kbit/s</td>
 </tr>
 <tr>
 <td>Memory of its own</td>
-<td>4 MB</td>
-<td>4 MB</td>
+<td>3 MB</td>
+<td>1 MB</td>
 </tr>
 <tr>
 <td>Work for one packet, few at a time</td>
-<td>23 µs</td>
+<td>22 µs</td>
 <td>12 µs</td>
 </tr>
 </tbody>
 </table></div>
 <p>The work for one packet is high here, as few come at the same time and each wakes the service. With much traffic they go in bundles, and cost less.</p>
-<h2 id="sec-46">When something goes wrong</h2>
+<h2 id="sec-47">When something goes wrong</h2>
 <p>1,000 flows with 20 packets a second each go on all the time. Silent: nothing came for more than 0.3 s.</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -1662,105 +1671,105 @@ body.ev-open { overflow: hidden; }
 <td>0</td>
 <td>none</td>
 <td>none</td>
-<td>66</td>
+<td>67</td>
 </tr>
 <tr>
-<td>a supernode is stopped (s8, with 19 edges)</td>
+<td>a supernode is stopped (s3, with 15 edges)</td>
 <td>0</td>
 <td>none</td>
 <td>none</td>
-<td>71</td>
+<td>53</td>
 </tr>
 <tr>
 <td>it comes back</td>
 <td>0</td>
 <td>none</td>
 <td>none</td>
-<td>46</td>
+<td>59</td>
 </tr>
 <tr>
-<td>a supernode is killed (s1, with 16 edges)</td>
-<td>272</td>
-<td>2.5 s</td>
-<td>3.0 s</td>
-<td>12,300</td>
+<td>a supernode is killed (s0, with 10 edges)</td>
+<td>181</td>
+<td>2.2 s</td>
+<td>2.9 s</td>
+<td>8,257</td>
 </tr>
 <tr>
 <td>it comes back</td>
 <td>0</td>
 <td>none</td>
 <td>none</td>
-<td>33</td>
+<td>63</td>
 </tr>
 <tr>
 <td>all four supernodes of asia are killed</td>
 <td>323</td>
-<td>2.6 s</td>
+<td>2.5 s</td>
 <td>3.1 s</td>
-<td>16,624</td>
+<td>15,435</td>
 </tr>
 <tr>
 <td>they come back</td>
 <td>0</td>
 <td>none</td>
 <td>none</td>
-<td>100</td>
+<td>66</td>
 </tr>
 <tr>
 <td>brazil is cut off from the rest for 8 s</td>
 <td>0</td>
 <td>none</td>
 <td>none</td>
-<td>31</td>
+<td>37</td>
 </tr>
 <tr>
 <td>the cables of brazil work again</td>
 <td>292 cut, as they must be</td>
 <td>0.3 s</td>
 <td>0.5 s</td>
-<td>43</td>
+<td>44</td>
 </tr>
 <tr>
 <td>5 homes lose the internet for 5 s</td>
 <td>0</td>
 <td>none</td>
 <td>none</td>
-<td>17</td>
+<td>15</td>
 </tr>
 <tr>
 <td>they have it again</td>
 <td>312 cut, as they must be</td>
 <td>0.2 s</td>
 <td>0.3 s</td>
-<td>30</td>
+<td>28</td>
 </tr>
 <tr>
 <td>the boxes of all 35 homes forget who talks (NAT)</td>
-<td>758</td>
+<td>738</td>
 <td>0.8 s</td>
 <td>1.2 s</td>
-<td>11,311</td>
+<td>10,866</td>
 </tr>
 <tr>
 <td>half of all supernodes are killed at once</td>
-<td>801</td>
-<td>2.5 s</td>
-<td>3.3 s</td>
-<td>39,435</td>
+<td>757</td>
+<td>2.7 s</td>
+<td>3.2 s</td>
+<td>38,322</td>
 </tr>
 <tr>
 <td>they come back</td>
 <td>0</td>
 <td>none</td>
 <td>none</td>
-<td>121</td>
+<td>108</td>
 </tr>
 </tbody>
 </table></div>
 <p>For what comes back, the time is from the moment that the cable works again. Between two of these, the cables lose some 30 to 130 packets by themselves.</p>
-<figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;Longest silence, in seconds (lower is better)&quot; height = 300 x = [&quot;One killed&quot;, &quot;A region dead&quot;, &quot;Cables back&quot;, &quot;Homes back&quot;, &quot;NAT forgets&quot;, &quot;Half dead&quot;] [[series]] name = &quot;seconds&quot; data = [2.99, 3.09, 0.47, 0.32, 1.16, 3.27]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;Longest silence, in seconds (lower is better)&quot; height = 300 x = [&quot;One killed&quot;, &quot;A region dead&quot;, &quot;Cables back&quot;, &quot;Homes back&quot;, &quot;NAT forgets&quot;, &quot;Half dead&quot;] [[series]] name = &quot;seconds&quot; data = [2.99, 3.09, 0.47, 0.32, 1.16, 3.27]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">Longest silence, in seconds (lower is better)</text><line x1="40" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="40" y1="265.5" x2="704" y2="265.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="269.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">1</text><line x1="40" y1="193" x2="704" y2="193" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="197" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">2</text><line x1="40" y1="120.5" x2="704" y2="120.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="124.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">3</text><line x1="40" y1="48" x2="704" y2="48" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="52" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">4</text><text x="95.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">One killed</text><text x="206" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">A region dead</text><text x="316.7" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Cables back</text><text x="427.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Homes back</text><text x="538" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">NAT forgets</text><text x="648.7" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Half dead</text><rect x="51.1" y="121.2" width="81.5" height="216.8" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="91.8" y="116.2" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">2.99</text><rect x="161.7" y="114" width="81.5" height="224" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="202.5" y="109" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">3.09</text><rect x="272.4" y="303.9" width="81.5" height="34.1" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="313.1" y="298.9" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">0.47</text><rect x="383.1" y="314.8" width="81.5" height="23.2" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="423.8" y="309.8" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">0.32</text><rect x="493.7" y="253.9" width="81.5" height="84.1" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="534.5" y="248.9" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">1.16</text><rect x="604.4" y="100.9" width="81.5" height="237.1" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="645.1" y="95.9" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">3.27</text></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;Longest silence, in seconds (lower is better)&quot; height = 300 x = [&quot;One killed&quot;, &quot;A region dead&quot;, &quot;Cables back&quot;, &quot;Homes back&quot;, &quot;NAT forgets&quot;, &quot;Half dead&quot;] [[series]] name = &quot;seconds&quot; data = [2.99, 3.09, 0.47, 0.32, 1.16, 3.27]</figcaption></figure>
+<figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;Longest silence, in seconds (lower is better)&quot; height = 300 x = [&quot;One killed&quot;, &quot;A region dead&quot;, &quot;Cables back&quot;, &quot;Homes back&quot;, &quot;NAT forgets&quot;, &quot;Half dead&quot;] [[series]] name = &quot;seconds&quot; data = [2.92, 3.08, 0.47, 0.34, 1.19, 3.16]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;Longest silence, in seconds (lower is better)&quot; height = 300 x = [&quot;One killed&quot;, &quot;A region dead&quot;, &quot;Cables back&quot;, &quot;Homes back&quot;, &quot;NAT forgets&quot;, &quot;Half dead&quot;] [[series]] name = &quot;seconds&quot; data = [2.92, 3.08, 0.47, 0.34, 1.19, 3.16]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">Longest silence, in seconds (lower is better)</text><line x1="40" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="40" y1="265.5" x2="704" y2="265.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="269.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">1</text><line x1="40" y1="193" x2="704" y2="193" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="197" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">2</text><line x1="40" y1="120.5" x2="704" y2="120.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="124.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">3</text><line x1="40" y1="48" x2="704" y2="48" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="52" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">4</text><text x="95.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">One killed</text><text x="206" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">A region dead</text><text x="316.7" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Cables back</text><text x="427.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Homes back</text><text x="538" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">NAT forgets</text><text x="648.7" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Half dead</text><rect x="51.1" y="126.3" width="81.5" height="211.7" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="91.8" y="121.3" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">2.92</text><rect x="161.7" y="114.7" width="81.5" height="223.3" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="202.5" y="109.7" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">3.08</text><rect x="272.4" y="303.9" width="81.5" height="34.1" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="313.1" y="298.9" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">0.47</text><rect x="383.1" y="313.4" width="81.5" height="24.6" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="423.8" y="308.4" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">0.34</text><rect x="493.7" y="251.7" width="81.5" height="86.3" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="534.5" y="246.7" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">1.19</text><rect x="604.4" y="108.9" width="81.5" height="229.1" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="645.1" y="103.9" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">3.16</text></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;Longest silence, in seconds (lower is better)&quot; height = 300 x = [&quot;One killed&quot;, &quot;A region dead&quot;, &quot;Cables back&quot;, &quot;Homes back&quot;, &quot;NAT forgets&quot;, &quot;Half dead&quot;] [[series]] name = &quot;seconds&quot; data = [2.92, 3.08, 0.47, 0.34, 1.19, 3.16]</figcaption></figure>
 <p>After all of this each edge reached each other one again, all had the address of before, and the ways were as short as at the start.</p>
-<h2 id="sec-47">When cables between regions are slow or broken</h2>
+<h2 id="sec-48">When cables between regions are slow or broken</h2>
 <p>The same flows go on, and after each change that matters each edge sends to each other one again: 9,900 ways. The last column counts, over all supernodes, how many others they reach straight, over one, and over two others.</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -1794,7 +1803,7 @@ body.ev-open { overflow: hidden; }
 <td>They work again</td>
 <td>none</td>
 <td>none</td>
-<td>380 / 0 / 0</td>
+<td>375 / 5 / 0</td>
 </tr>
 </tbody>
 </table></div>
@@ -1804,7 +1813,7 @@ body.ev-open { overflow: hidden; }
 <li><strong>Nothing went in a circle</strong>, and the way back to straight cost no silence.</li>
 </ul>
 <p>How it works is in the manual, chapter <em>Ways over several supernodes</em>.</p>
-<h2 id="sec-48">With the relay in the kernel</h2>
+<h2 id="sec-49">With the relay in the kernel</h2>
 <p><code>make simulate-fast</code> runs all of this in a container of root, where the supernodes use XDP.</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -1818,17 +1827,17 @@ body.ev-open { overflow: hidden; }
 <tr>
 <td>Packets passed on by the kernel, all ways at once</td>
 <td>0</td>
-<td>546,393</td>
+<td>542,393</td>
 </tr>
 <tr>
 <td>Passed on by the app</td>
-<td>539,425</td>
+<td>540,013</td>
 <td>0</td>
 </tr>
 <tr>
 <td>Lost</td>
-<td>0.035%</td>
-<td>0.031%</td>
+<td>0.039%</td>
+<td>0.041%</td>
 </tr>
 <tr>
 <td>More than the shortest way</td>
@@ -1837,22 +1846,22 @@ body.ev-open { overflow: hidden; }
 </tr>
 <tr>
 <td>50 TCP connections at once, together</td>
-<td>986 Mbit/s</td>
-<td>969 Mbit/s</td>
+<td>895 Mbit/s</td>
+<td>1,009 Mbit/s</td>
 </tr>
 <tr>
 <td>Longest silence when something goes wrong</td>
-<td>3.3 s</td>
-<td>3.1 s</td>
+<td>3.2 s</td>
+<td>3.4 s</td>
 </tr>
 <tr>
 <td>Longest silence when six cables break</td>
 <td>2.6 s</td>
-<td>3.0 s</td>
+<td>2.7 s</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-49">What the simulator found</h2>
+<h2 id="sec-50">What the simulator found</h2>
 <p>The first run had the same network and the same faults. Then these were repaired, each with a test:</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -1876,7 +1885,7 @@ body.ev-open { overflow: hidden; }
 <tr>
 <td>Half of all supernodes die at once</td>
 <td>8.1 s</td>
-<td>3.3 s</td>
+<td>3.2 s</td>
 </tr>
 <tr>
 <td>An edge had to go to a far supernode</td>
@@ -1890,7 +1899,7 @@ body.ev-open { overflow: hidden; }
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-50">Speed of one TCP connection</h2>
+<h2 id="sec-51">Speed of one TCP connection</h2>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -1902,8 +1911,8 @@ body.ev-open { overflow: hidden; }
 <tbody>
 <tr>
 <td>in one home</td>
-<td>1,744 Mbit/s</td>
-<td>59,814 Mbit/s</td>
+<td>8,141 Mbit/s</td>
+<td>62,630 Mbit/s</td>
 </tr>
 <tr>
 <td>both in the open, one region</td>
@@ -1912,28 +1921,28 @@ body.ev-open { overflow: hidden; }
 </tr>
 <tr>
 <td>both in the open, far apart</td>
-<td>99 Mbit/s</td>
-<td>159 Mbit/s</td>
+<td>122 Mbit/s</td>
+<td>166 Mbit/s</td>
 </tr>
 <tr>
 <td>from home to home, one region</td>
-<td>27 Mbit/s</td>
+<td>33 Mbit/s</td>
 <td>not possible: NAT</td>
 </tr>
 <tr>
 <td>from the open to a home far away</td>
-<td>50 Mbit/s</td>
+<td>35 Mbit/s</td>
 <td>not possible: NAT</td>
 </tr>
 <tr>
 <td>50 connections at once, together</td>
-<td>986 Mbit/s</td>
+<td>895 Mbit/s</td>
 <td></td>
 </tr>
 </tbody>
 </table></div>
-<p>In a home the processor is the limit: one edge has one thread. Far apart, one lost packet decides how fast TCP goes, and each test takes five seconds: those numbers differ much from run to run.</p>
-<h2 id="sec-51">What this does not show</h2>
+<p>In a home the processor is the limit. Far apart, one lost packet decides how fast TCP goes, and each test takes five seconds: those numbers differ much from run to run.</p>
+<h2 id="sec-52">What this does not show</h2>
 <ul>
 <li>The kernel&#39;s relay runs on virtual cables here, not in the driver of a real network card. That is faster, and needs two real machines to measure.</li>
 <li>All nodes share one machine and one clock. A million edges were not simulated: see <a href="#page-7">What is built</a> for the tables at that size.</li>
@@ -1942,11 +1951,11 @@ body.ev-open { overflow: hidden; }
 
 </section>
 <section class="doc-page" id="page-9" data-title="iperf3 over the interface">
-<h1 id="sec-52">iperf3 over the interface</h1>
+<h1 id="sec-53">iperf3 over the interface</h1>
 <p><strong>Two edges, each in a container, with <code>iperf3</code> over their tun interface: TCP and UDP, straight and over one to four supernodes.</strong> Written by <code>make test-iperf</code> on 1 January 2027.</p>
 <p>Four supernodes and two edges, six containers on one Docker network. All share one machine and its processors, and the network between them has no limit. So these numbers say what the processor can do, not what an internet line gives. Only the edges have a tun interface.</p>
 <p>For three and four supernodes some of them cannot reach each other, and the way over the others is found by itself.</p>
-<h2 id="sec-53">Passed on by the app</h2>
+<h2 id="sec-54">Passed on by the app</h2>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -1962,38 +1971,38 @@ body.ev-open { overflow: hidden; }
 <tbody>
 <tr>
 <td>TCP, one connection</td>
-<td>50,234</td>
-<td>1,754</td>
-<td>1,122</td>
-<td>1,620</td>
-<td>1,325</td>
-<td>1,202</td>
+<td>45,538</td>
+<td>19,148</td>
+<td>7,063</td>
+<td>9,054</td>
+<td>5,001</td>
+<td>9,446</td>
 </tr>
 <tr>
 <td>TCP, eight connections</td>
-<td>334,186</td>
-<td>1,632</td>
-<td>1,021</td>
-<td>1,596</td>
-<td>1,010</td>
-<td>1,441</td>
+<td>313,852</td>
+<td>17,102</td>
+<td>6,951</td>
+<td>7,953</td>
+<td>5,077</td>
+<td>7,305</td>
 </tr>
 <tr>
 <td>TCP, both ways at once</td>
-<td>92,820</td>
-<td>1,990</td>
-<td>1,218</td>
-<td>1,619</td>
-<td>1,208</td>
-<td>1,462</td>
+<td>98,980</td>
+<td>19,197</td>
+<td>6,657</td>
+<td>6,692</td>
+<td>6,222</td>
+<td>5,955</td>
 </tr>
 <tr>
 <td>UDP, 200 Mbit/s</td>
 <td>200</td>
 <td>200</td>
 <td>200</td>
-<td>198 (0.699% lost)</td>
-<td>200 (0.175% lost)</td>
+<td>200</td>
+<td>200</td>
 <td>200</td>
 </tr>
 <tr>
@@ -2003,20 +2012,20 @@ body.ev-open { overflow: hidden; }
 <td>50</td>
 <td>50</td>
 <td>50</td>
-<td>50 (0.4% lost)</td>
+<td>50</td>
 </tr>
 <tr>
 <td>UDP, as fast as it goes</td>
-<td>2,912 (0.049% lost)</td>
-<td>1,928 (70.992% lost)</td>
-<td>1,562 (72.33% lost)</td>
-<td>2,024 (71.363% lost)</td>
-<td>1,712 (73.65% lost)</td>
-<td>1,582 (74.953% lost)</td>
+<td>2,924 (0.076% lost)</td>
+<td>7,060 (0.676% lost)</td>
+<td>6,957 (1.05% lost)</td>
+<td>6,769 (2.303% lost)</td>
+<td>6,304 (5.594% lost)</td>
+<td>4,274 (28.641% lost)</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-54">Passed on by the kernel (XDP)</h2>
+<h2 id="sec-55">Passed on by the kernel (XDP)</h2>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -2032,62 +2041,62 @@ body.ev-open { overflow: hidden; }
 <tbody>
 <tr>
 <td>TCP, one connection</td>
-<td>50,234</td>
-<td>1,754</td>
-<td>2,167</td>
-<td>1,830</td>
-<td>1,831</td>
-<td>1,536</td>
+<td>45,538</td>
+<td>19,148</td>
+<td>4,255</td>
+<td>5,039</td>
+<td>5,151</td>
+<td>2,477</td>
 </tr>
 <tr>
 <td>TCP, eight connections</td>
-<td>334,186</td>
-<td>1,632</td>
-<td>2,156</td>
-<td>1,564</td>
-<td>1,921</td>
-<td>1,874</td>
+<td>313,852</td>
+<td>17,102</td>
+<td>5,544</td>
+<td>5,859</td>
+<td>5,892</td>
+<td>4,205</td>
 </tr>
 <tr>
 <td>TCP, both ways at once</td>
-<td>92,820</td>
-<td>1,990</td>
-<td>2,168</td>
-<td>1,365</td>
-<td>2,210</td>
-<td>2,180</td>
+<td>98,980</td>
+<td>19,197</td>
+<td>4,390</td>
+<td>5,360</td>
+<td>5,044</td>
+<td>3,269</td>
 </tr>
 <tr>
 <td>UDP, 200 Mbit/s</td>
 <td>200</td>
 <td>200</td>
 <td>200</td>
-<td>199 (0.235% lost)</td>
-<td>199 (0.231% lost)</td>
 <td>200</td>
+<td>200</td>
+<td>198 (0.783% lost)</td>
 </tr>
 <tr>
 <td>UDP, small packets, 50 Mbit/s</td>
 <td>50</td>
 <td>50</td>
-<td>50 (0.112% lost)</td>
-<td>50 (0.864% lost)</td>
-<td>50 (0.093% lost)</td>
-<td>50 (0.109% lost)</td>
+<td>50</td>
+<td>50</td>
+<td>50</td>
+<td>50 (0.645% lost)</td>
 </tr>
 <tr>
 <td>UDP, as fast as it goes</td>
-<td>2,912 (0.049% lost)</td>
-<td>1,928 (70.992% lost)</td>
-<td>2,332 (64.194% lost)</td>
-<td>1,322 (75.245% lost)</td>
-<td>2,349 (63.342% lost)</td>
-<td>2,225 (64.39% lost)</td>
+<td>2,924 (0.076% lost)</td>
+<td>7,060 (0.676% lost)</td>
+<td>5,339 (14.858% lost)</td>
+<td>5,786 (9.55% lost)</td>
+<td>5,638 (9.282% lost)</td>
+<td>5,158 (10.719% lost)</td>
 </tr>
 </tbody>
 </table></div>
-<figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;TCP, one connection, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [1121.5, 1619.6, 1325.1, 1202.1] [[series]] name = &quot;passed on by the kernel&quot; data = [2166.7, 1830.1, 1831.2, 1536.0]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;TCP, one connection, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [1121.5, 1619.6, 1325.1, 1202.1] [[series]] name = &quot;passed on by the kernel&quot; data = [2166.7, 1830.1, 1831.2, 1536.0]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">TCP, one connection, Mbit/s (higher is better)</text><rect x="62" y="45" width="11" height="11" rx="2" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="78" y="54" font-size="12" fill="var(--mdbk-d-ink)">passed on by the app</text><rect x="223.3" y="45" width="11" height="11" rx="2" fill="var(--mdbk-d-accent-1)" stroke="none"/><text x="239.3" y="54" font-size="12" fill="var(--mdbk-d-ink)">passed on by the kernel</text><line x1="43.7" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="43.7" y1="284.8" x2="704" y2="284.8" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="288.8" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">500</text><line x1="43.7" y1="231.6" x2="704" y2="231.6" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="235.6" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">1000</text><line x1="43.7" y1="178.4" x2="704" y2="178.4" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="182.4" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">1500</text><line x1="43.7" y1="125.2" x2="704" y2="125.2" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="129.2" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">2000</text><line x1="43.7" y1="72" x2="704" y2="72" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="76" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">2500</text><text x="126.2" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">one supernode</text><text x="291.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">two supernodes</text><text x="456.4" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">three supernodes</text><text x="621.5" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">four supernodes</text><rect x="60.2" y="218.7" width="60.8" height="119.3" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="225.2" y="165.7" width="60.8" height="172.3" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="390.3" y="197" width="60.8" height="141" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="555.4" y="210.1" width="60.8" height="127.9" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="126.2" y="107.5" width="60.8" height="230.5" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="291.3" y="143.3" width="60.8" height="194.7" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="456.4" y="143.2" width="60.8" height="194.8" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="621.5" y="174.6" width="60.8" height="163.4" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;TCP, one connection, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [1121.5, 1619.6, 1325.1, 1202.1] [[series]] name = &quot;passed on by the kernel&quot; data = [2166.7, 1830.1, 1831.2, 1536.0]</figcaption></figure>
-<figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;TCP, eight connections, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [1021.4, 1596.5, 1009.9, 1441.0] [[series]] name = &quot;passed on by the kernel&quot; data = [2155.8, 1563.6, 1921.4, 1874.2]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;TCP, eight connections, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [1021.4, 1596.5, 1009.9, 1441.0] [[series]] name = &quot;passed on by the kernel&quot; data = [2155.8, 1563.6, 1921.4, 1874.2]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">TCP, eight connections, Mbit/s (higher is better)</text><rect x="62" y="45" width="11" height="11" rx="2" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="78" y="54" font-size="12" fill="var(--mdbk-d-ink)">passed on by the app</text><rect x="223.3" y="45" width="11" height="11" rx="2" fill="var(--mdbk-d-accent-1)" stroke="none"/><text x="239.3" y="54" font-size="12" fill="var(--mdbk-d-ink)">passed on by the kernel</text><line x1="43.7" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="43.7" y1="284.8" x2="704" y2="284.8" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="288.8" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">500</text><line x1="43.7" y1="231.6" x2="704" y2="231.6" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="235.6" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">1000</text><line x1="43.7" y1="178.4" x2="704" y2="178.4" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="182.4" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">1500</text><line x1="43.7" y1="125.2" x2="704" y2="125.2" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="129.2" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">2000</text><line x1="43.7" y1="72" x2="704" y2="72" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="76" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">2500</text><text x="126.2" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">one supernode</text><text x="291.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">two supernodes</text><text x="456.4" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">three supernodes</text><text x="621.5" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">four supernodes</text><rect x="60.2" y="229.3" width="60.8" height="108.7" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="225.2" y="168.1" width="60.8" height="169.9" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="390.3" y="230.5" width="60.8" height="107.5" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="555.4" y="184.7" width="60.8" height="153.3" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="126.2" y="108.6" width="60.8" height="229.4" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="291.3" y="171.6" width="60.8" height="166.4" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="456.4" y="133.6" width="60.8" height="204.4" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="621.5" y="138.6" width="60.8" height="199.4" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;TCP, eight connections, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [1021.4, 1596.5, 1009.9, 1441.0] [[series]] name = &quot;passed on by the kernel&quot; data = [2155.8, 1563.6, 1921.4, 1874.2]</figcaption></figure>
+<figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;TCP, one connection, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [7062.9, 9053.9, 5001.0, 9446.0] [[series]] name = &quot;passed on by the kernel&quot; data = [4254.8, 5039.2, 5151.3, 2477.0]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;TCP, one connection, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [7062.9, 9053.9, 5001.0, 9446.0] [[series]] name = &quot;passed on by the kernel&quot; data = [4254.8, 5039.2, 5151.3, 2477.0]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">TCP, one connection, Mbit/s (higher is better)</text><rect x="62" y="45" width="11" height="11" rx="2" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="78" y="54" font-size="12" fill="var(--mdbk-d-ink)">passed on by the app</text><rect x="223.3" y="45" width="11" height="11" rx="2" fill="var(--mdbk-d-accent-1)" stroke="none"/><text x="239.3" y="54" font-size="12" fill="var(--mdbk-d-ink)">passed on by the kernel</text><line x1="50.1" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="43.1" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="50.1" y1="284.8" x2="704" y2="284.8" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="43.1" y="288.8" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">2000</text><line x1="50.1" y1="231.6" x2="704" y2="231.6" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="43.1" y="235.6" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">4000</text><line x1="50.1" y1="178.4" x2="704" y2="178.4" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="43.1" y="182.4" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">6000</text><line x1="50.1" y1="125.2" x2="704" y2="125.2" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="43.1" y="129.2" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">8000</text><line x1="50.1" y1="72" x2="704" y2="72" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="43.1" y="76" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">10000</text><text x="131.8" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">one supernode</text><text x="295.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">two supernodes</text><text x="458.8" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">three supernodes</text><text x="622.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">four supernodes</text><rect x="66.4" y="150.1" width="60.2" height="187.9" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="229.9" y="97.2" width="60.2" height="240.8" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="393.4" y="205" width="60.2" height="133" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="556.9" y="86.7" width="60.2" height="251.3" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="131.8" y="224.8" width="60.2" height="113.2" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="295.3" y="204" width="60.2" height="134" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="458.8" y="201" width="60.2" height="137" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="622.3" y="272.1" width="60.2" height="65.9" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;TCP, one connection, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [7062.9, 9053.9, 5001.0, 9446.0] [[series]] name = &quot;passed on by the kernel&quot; data = [4254.8, 5039.2, 5151.3, 2477.0]</figcaption></figure>
+<figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;TCP, eight connections, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [6950.8, 7953.3, 5076.7, 7305.1] [[series]] name = &quot;passed on by the kernel&quot; data = [5543.8, 5858.7, 5891.9, 4204.6]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;TCP, eight connections, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [6950.8, 7953.3, 5076.7, 7305.1] [[series]] name = &quot;passed on by the kernel&quot; data = [5543.8, 5858.7, 5891.9, 4204.6]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">TCP, eight connections, Mbit/s (higher is better)</text><rect x="62" y="45" width="11" height="11" rx="2" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="78" y="54" font-size="12" fill="var(--mdbk-d-ink)">passed on by the app</text><rect x="223.3" y="45" width="11" height="11" rx="2" fill="var(--mdbk-d-accent-1)" stroke="none"/><text x="239.3" y="54" font-size="12" fill="var(--mdbk-d-ink)">passed on by the kernel</text><line x1="43.7" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="43.7" y1="271.5" x2="704" y2="271.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="275.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">2000</text><line x1="43.7" y1="205" x2="704" y2="205" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="209" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">4000</text><line x1="43.7" y1="138.5" x2="704" y2="138.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="142.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">6000</text><line x1="43.7" y1="72" x2="704" y2="72" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="36.7" y="76" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">8000</text><text x="126.2" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">one supernode</text><text x="291.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">two supernodes</text><text x="456.4" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">three supernodes</text><text x="621.5" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">four supernodes</text><rect x="60.2" y="106.9" width="60.8" height="231.1" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="225.2" y="73.6" width="60.8" height="264.4" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="390.3" y="169.2" width="60.8" height="168.8" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="555.4" y="95.1" width="60.8" height="242.9" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><rect x="126.2" y="153.7" width="60.8" height="184.3" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="291.3" y="143.2" width="60.8" height="194.8" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="456.4" y="142.1" width="60.8" height="195.9" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/><rect x="621.5" y="198.2" width="60.8" height="139.8" rx="1.5" fill="var(--mdbk-d-accent-1)" stroke="none"/></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;TCP, eight connections, Mbit/s (higher is better)&quot; height = 300 x = [&quot;one supernode&quot;, &quot;two supernodes&quot;, &quot;three supernodes&quot;, &quot;four supernodes&quot;] [[series]] name = &quot;passed on by the app&quot; data = [6950.8, 7953.3, 5076.7, 7305.1] [[series]] name = &quot;passed on by the kernel&quot; data = [5543.8, 5858.7, 5891.9, 4204.6]</figcaption></figure>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -2101,26 +2110,27 @@ body.ev-open { overflow: hidden; }
 <tbody>
 <tr>
 <td>By the app</td>
-<td>0.20 ms</td>
-<td>0.14 ms</td>
+<td>0.08 ms</td>
 <td>0.11 ms</td>
-<td>0.29 ms</td>
+<td>0.14 ms</td>
+<td>0.16 ms</td>
 </tr>
 <tr>
 <td>By the kernel</td>
 <td>0.08 ms</td>
-<td>0.19 ms</td>
-<td>0.37 ms</td>
-<td>0.12 ms</td>
+<td>0.10 ms</td>
+<td>0.11 ms</td>
+<td>1.12 ms</td>
 </tr>
 </tbody>
 </table></div>
 <ul>
 <li><strong>Without it</strong> is the Docker network alone, with large packets that Linux never cuts. <strong>Straight</strong> is two edges that found each other on the same network.</li>
 <li><strong>As fast as it goes</strong> sends more than can be handled, so much is lost: that is the test. What counts is what arrived.</li>
-<li><strong>The kernel&#39;s work has threads of its own here.</strong> On virtual cables Linux else does it with the processor of who sends, and then the sender is slower: some 1.1 Gbit/s over two supernodes. A real supernode is another machine.</li>
-<li><strong>The edge is the limit</strong>, also without a supernode between them: it seals each packet, and has one thread.</li>
-<li><strong>Lost</strong> counts what <code>iperf3</code> did not get, also what came out of the interface and what it was too late to take. At 200 Mbit/s that was 558 of 558 lost packets in this run; with small packets our network lost at most 0.8% itself.</li>
+<li><strong>The kernel&#39;s work has threads of its own here.</strong> On virtual cables Linux else does it with the processor of who sends, and then the sender is slower. A real supernode is another machine.</li>
+<li><strong>Here the app is often faster than the kernel, and that says little about real machines.</strong> Between containers Linux hands over up to 64 packets as one piece, and the app passes them on so. XDP sees each packet alone, as it is on a real cable, and the edge that gets them too.</li>
+<li><strong>The edge is the limit</strong>, also without a supernode between them: two threads seal and open packets, and one does all else. Packets go through Linux in pieces of up to 64, on the interface and on the network; each is still sealed by itself.</li>
+<li><strong>Lost</strong> counts what <code>iperf3</code> did not get, also what came out of the interface and what it was too late to take. At 200 Mbit/s that was 287 of 326 lost packets in this run; with small packets our network lost at most 0.6% itself.</li>
 <li>Each test takes 2 seconds. Other work runs on this machine, and from run to run a number can differ by a third or more.</li>
 </ul>
 
@@ -2166,23 +2176,24 @@ body.ev-open { overflow: hidden; }
 <nav class="page-toc" id="toc-7"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-35">Try it</a>
 <a class="toc-link toc-l2" href="#sec-36">What an edge does</a>
 <a class="toc-link toc-l2" href="#sec-37">Ways over several supernodes</a>
-<a class="toc-link toc-l2" href="#sec-38">What was tested</a>
-<a class="toc-link toc-l2" href="#sec-39">The addresses are hidden</a>
-<a class="toc-link toc-l2" href="#sec-40">At full size</a>
-<a class="toc-link toc-l2" href="#sec-41">What is not good yet</a>
+<a class="toc-link toc-l2" href="#sec-38">How fast an edge is</a>
+<a class="toc-link toc-l2" href="#sec-39">What was tested</a>
+<a class="toc-link toc-l2" href="#sec-40">The addresses are hidden</a>
+<a class="toc-link toc-l2" href="#sec-41">At full size</a>
+<a class="toc-link toc-l2" href="#sec-42">What is not good yet</a>
 </nav>
-<nav class="page-toc" id="toc-8"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-43">The small internet</a>
-<a class="toc-link toc-l2" href="#sec-44">When all goes well</a>
-<a class="toc-link toc-l2" href="#sec-45">What it costs</a>
-<a class="toc-link toc-l2" href="#sec-46">When something goes wrong</a>
-<a class="toc-link toc-l2" href="#sec-47">When cables between regions are slow or broken</a>
-<a class="toc-link toc-l2" href="#sec-48">With the relay in the kernel</a>
-<a class="toc-link toc-l2" href="#sec-49">What the simulator found</a>
-<a class="toc-link toc-l2" href="#sec-50">Speed of one TCP connection</a>
-<a class="toc-link toc-l2" href="#sec-51">What this does not show</a>
+<nav class="page-toc" id="toc-8"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-44">The small internet</a>
+<a class="toc-link toc-l2" href="#sec-45">When all goes well</a>
+<a class="toc-link toc-l2" href="#sec-46">What it costs</a>
+<a class="toc-link toc-l2" href="#sec-47">When something goes wrong</a>
+<a class="toc-link toc-l2" href="#sec-48">When cables between regions are slow or broken</a>
+<a class="toc-link toc-l2" href="#sec-49">With the relay in the kernel</a>
+<a class="toc-link toc-l2" href="#sec-50">What the simulator found</a>
+<a class="toc-link toc-l2" href="#sec-51">Speed of one TCP connection</a>
+<a class="toc-link toc-l2" href="#sec-52">What this does not show</a>
 </nav>
-<nav class="page-toc" id="toc-9"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-53">Passed on by the app</a>
-<a class="toc-link toc-l2" href="#sec-54">Passed on by the kernel (XDP)</a>
+<nav class="page-toc" id="toc-9"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-54">Passed on by the app</a>
+<a class="toc-link toc-l2" href="#sec-55">Passed on by the kernel (XDP)</a>
 </nav>
 
         </aside>
