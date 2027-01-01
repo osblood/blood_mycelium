@@ -1,8 +1,10 @@
 target/
 server/gen/
 server/stamp.blood
-# The shared libraries come from ../blood_lib with `make libs`. lib/mycelium_node is ours.
+# The shared libraries come from ../blood_lib with `make libs`. lib/mycelium_node and lib/edge_seal are ours.
 /lib/*
 !/lib/mycelium_node/
+!/lib/edge_seal/
+/lib/edge_seal/openssl/
 /lib/mycelium_node/openssl/
 __pycache__/

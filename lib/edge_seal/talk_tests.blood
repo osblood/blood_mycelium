@@ -1,0 +1,237 @@
+/// Two nodes, and somebody between them who does what he likes.
+namespace edge_seal
+
+priv fn who(n: u8) -> Identity needs { Crypto } { let s: Vec<u8> = Vec.filled(KEY, n); identity_of(s) ?? Identity { public: Public { sign: [], agree: [], address: Address {} }, sign: [], agree: [] } }
+priv struct Two { a: Identity, b: Identity, ta: Talk, tb: Talk, wall: i64 = 1800000000000000000 }
+priv fn two() -> Two needs { Crypto } { let (a, b) = (who(1), who(2)); Two { ta: talk_with(a, b.public, .Edges), tb: talk_with(b, a.public, .Edges), a, b } }
+priv fn heads(x: Two) -> (Vec<u8>, Vec<u8>) {
+    let (p, q) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    x.a.public.address.put(mut p)
+    x.b.public.address.put(mut p)
+    x.b.public.address.put(mut q)
+    x.a.public.address.put(mut q)
+    (std.bytes.Bytes.into_vec(move p), std.bytes.Bytes.into_vec(move q))
+}
+priv fn to_b(mut x: Two, m: [u8], now: i64) -> Heard needs { Crypto } { let (p, q) = heads(x); x.tb.hear(x.b, p, q, m, now) }
+priv fn to_a(mut x: Two, m: [u8], now: i64) -> Heard needs { Crypto } { let (p, q) = heads(x); x.ta.hear(x.a, q, p, m, now) }
+priv fn sends(h: Heard) -> Vec<Vec<u8>> { match h { .No => [], .Yes { send } => send.clone(), .Text { send, .. } => send.clone() } }
+priv fn text(h: Heard) -> str { if h is .Text { text, .. } { (try std.text.from_utf8(text)).ok() ?? "?" } else { "" } }
+/// a says something, and all goes as it should. What b got.
+priv fn up(mut x: Two, say: str, now: i64) -> str needs { Crypto } {
+    let (p, _) = heads(x)
+    let .Some(first) = x.ta.send(x.a, p, std.bytes.of_str(say), x.wall + now * 1000000, now) else { return "no first" }
+    if x.ta.is_up(now) { return text(to_b(mut x, first, now)) }
+    let second = sends(to_b(mut x, first, now))
+    if second.len() != 1 { return "no second" }
+    let data = sends(to_a(mut x, second[0], now))
+    if data.len() != 1 { return "no data" }
+    text(to_b(mut x, data[0], now))
+}
+priv fn ends(mut x: Two) needs { Crypto } { x.ta.close(); x.tb.close() }
+priv fn say_b(mut x: Two, say: str, now: i64) -> Vec<u8> needs { Crypto } { let (_, q) = heads(x); x.tb.send(x.b, q, std.bytes.of_str(say), x.wall + now * 1000000, now) ?? [] }
+priv fn say_a(mut x: Two, say: str, now: i64) -> Vec<u8> needs { Crypto } { let (p, _) = heads(x); x.ta.send(x.a, p, std.bytes.of_str(say), x.wall + now * 1000000, now) ?? [] }
+
+test "an address is its keys, and nothing else" {
+    provide { Crypto } {
+        let (a, b) = (who(1), who(2))
+        assert a.public.address.is_ours() && a.public.address != b.public.address && a.public.address == who(1).public.address
+        assert public_in(a.public.text()) is .Some(p) && p.address == a.public.address
+        // The key to sign of one with the key to agree of another is somebody else.
+        let mixed = std.bytes.Bytes.new()
+        mixed.push_bytes(a.public.sign)
+        mixed.push_bytes(b.public.agree)
+        assert public_at(mixed.view_of(), 0) is .Some(m) && m.address != a.public.address && m.address != b.public.address
+        assert public_in("00") is .None && identity_of([1u8, 2]) is .None
+        let sig = a.signed("row", [1u8, 2, 3]) ?? []
+        assert a.public.has_signed("row", [1u8, 2, 3], sig) && !a.public.has_signed("row", [1u8, 2, 4], sig)
+        assert !a.public.has_signed("other", [1u8, 2, 3], sig) && !b.public.has_signed("row", [1u8, 2, 3], sig)
+    }
+}
+
+test "the first words arrive after one message there and one back" {
+    provide { Crypto } {
+        let x = two()
+        assert up(mut x, "hello", 10) == "hello"
+        assert x.ta.is_up(10) && x.tb.is_up(10)
+        let m = say_b(mut x, "and you", 11)
+        assert text(to_a(mut x, m, 11)) == "and you"
+        assert m.len() == 7 + MORE
+        ends(mut x)
+    }
+}
+
+test "every changed bit is refused, in the handshake and after it" {
+    provide { Crypto } {
+        let x = two()
+        let first = say_a(mut x, "secret", 10)
+        for i in 0..first.len() { let bad = first.clone(); bad[i] ^= 1; assert to_b(mut x, bad, 10) is .No }
+        let second = sends(to_b(mut x, first, 10))[0].clone()
+        for i in 0..second.len() { let bad = second.clone(); bad[i] ^= 0x80; assert to_a(mut x, bad, 10) is .No }
+        let data = sends(to_a(mut x, second, 10))[0].clone()
+        for i in 0..data.len() { let bad = data.clone(); bad[i] ^= 4; assert to_b(mut x, bad, 10) is .No }
+        for n in 0..data.len() { assert to_b(mut x, data[0..n].to_vec(), 10) is .No }
+        // The right one still works after all of that.
+        assert text(to_b(mut x, data, 10)) == "secret"
+        ends(mut x)
+    }
+}
+
+test "what came once is refused the second time, also the handshake" {
+    provide { Crypto } {
+        let x = two()
+        let first = say_a(mut x, "one", 10)
+        let second = sends(to_b(mut x, first, 10))[0].clone()
+        let data = sends(to_a(mut x, second, 10))[0].clone()
+        assert text(to_b(mut x, data, 10)) == "one" && to_b(mut x, data, 10) is .No
+        assert to_b(mut x, first, 11) is .No && to_a(mut x, second, 11) is .No
+        // Out of order is fine, each once.
+        let some: Vec<Vec<u8>> = []
+        for i in 0..50 { some.push(say_a(mut x, "n$i", 12)) }
+        for i in 0..50 { assert text(to_b(mut x, some[49 - i], 12)) == "n${49 - i}" }
+        for m in some { assert to_b(mut x, m, 12) is .No }
+        ends(mut x)
+    }
+}
+
+test "a first message of long ago changes nothing for who has forgotten all" {
+    provide { Crypto } {
+        let x = two()
+        let old = say_a(mut x, "old", 10)
+        x.ta.close()
+        x.ta = talk_with(x.a, x.b.public, .Edges)
+        assert up(mut x, "new", 20) == "new"
+        assert to_b(mut x, old, 21) is .No
+        // b starts again and knows nothing of before: it answers, and trusts nothing until the keys are used.
+        x.tb.close()
+        x.tb = talk_with(x.b, x.a.public, .Edges)
+        assert to_b(mut x, old, 30) is .Yes { .. }
+        assert !x.tb.is_up(30) && x.tb.heard == 0
+        ends(mut x)
+    }
+}
+
+test "somebody between them cannot be the other one" {
+    provide { Crypto } {
+        let x = two()
+        let (evil, (p, _)) = (who(66), heads(x))
+        // He says that he is b, with his own keys: a asks for the keys of b, and these are not those of its address.
+        assert evil.public.address != x.b.public.address
+        // He begins with b in the name of a.
+        let t = talk_with(evil, x.b.public, .Edges)
+        t.me = x.a.public.address
+        let m = t.send(evil, p, std.bytes.of_str("I am a"), x.wall, 10) ?? []
+        assert m.len() == FIRST_BYTES && to_b(mut x, m, 10) is .No && who_begins(x.b, .Edges, x.a.public.address, m) is .None
+        // What a says to him is no good for b, and what is for a link is no good between edges.
+        let l = talk_with(x.a, x.b.public, .Link)
+        let m = l.begin(x.a, x.wall, 10) ?? []
+        assert to_b(mut x, m, 10) is .No && who_begins(x.b, .Link, x.a.public.address, m) is .Some(q) && q.address == x.a.public.address
+        // He answers a in the name of b.
+        let first = say_a(mut x, "for b only", 10)
+        let false_b = talk_with(evil, x.a.public, .Edges)
+        false_b.me = x.b.public.address
+        assert false_b.hear(evil, p, p, first, 10) is .No
+        t.close()
+        l.close()
+        false_b.close()
+        ends(mut x)
+    }
+}
+
+test "a packet under another head is refused" {
+    provide { Crypto } {
+        let x = two()
+        assert up(mut x, "x", 10) == "x"
+        let m = say_a(mut x, "y", 11)
+        let (p, q) = heads(x)
+        assert x.tb.hear(x.b, q, p, m, 11) is .No && x.tb.hear(x.b, [], p, m, 11) is .No && text(to_b(mut x, m, 11)) == "y"
+        ends(mut x)
+    }
+}
+
+test "both begin at once, and it ends well" {
+    provide { Crypto } {
+        let x = two()
+        let (ma, mb) = (say_a(mut x, "from a", 10), say_b(mut x, "from b", 10))
+        let (at_a, at_b) = (sends(to_a(mut x, mb, 10)), sends(to_b(mut x, ma, 10)))
+        // One of them gives way.
+        assert at_a.len() + at_b.len() == 1
+        let got: Vec<str> = []
+        let (qa, qb) = (at_b.clone(), at_a.clone())
+        for _ in 0..6 {
+            let (na, nb): (Vec<Vec<u8>>, Vec<Vec<u8>>) = ([], [])
+            for m in qa { let h = to_a(mut x, m, 11); if text(h) != "" { got.push(text(h)) }; for s in sends(h) { nb.push(s.clone()) } }
+            for m in qb { let h = to_b(mut x, m, 11); if text(h) != "" { got.push(text(h)) }; for s in sends(h) { na.push(s.clone()) } }
+            qa = na
+            qb = nb
+        }
+        got.sort()
+        assert got == ["from a", "from b"] && x.ta.turn == 1 && x.tb.turn == 1
+        ends(mut x)
+    }
+}
+
+test "keys are made again in time, and no packet is lost by it" {
+    provide { Crypto } {
+        let x = two()
+        assert up(mut x, "0", 1000) == "0"
+        let (late, lost): (Vec<u8>, u64) = ([], 0)
+        for s in 2..1000 {
+            let now = s.to_i64() * 1000
+            let m = say_a(mut x, "$s", now)
+            if s == 120 { late = m } else if text(to_b(mut x, m, now)) != "$s" { lost += 1 }
+            if x.ta.tick(x.a, false, x.wall + now * 1000000, now) is .Some(first) {
+                // A packet that was on its way with the keys of before still is good.
+                for second in sends(to_b(mut x, first, now)) { for d in sends(to_a(mut x, second, now)) { let _ = to_b(mut x, d, now) } }
+                if !late.is_empty() { assert text(to_b(mut x, late, now)) == "120"; late = [] }
+            }
+            assert x.tb.tick(x.b, false, x.wall + now * 1000000, now) is .None
+        }
+        assert lost == 0 && x.ta.turn == x.tb.turn && x.ta.turn == 9
+        // Old keys end when nobody is there to make new ones.
+        assert !x.ta.is_up(1300000)
+        ends(mut x)
+    }
+}
+
+test "without an answer it tries each second, and stops" {
+    provide { Crypto } {
+        let x = two()
+        let first = say_a(mut x, "is there somebody", 1000)
+        let n: u64 = 1
+        for i in 1..400 { if x.ta.tick(x.a, false, x.wall, 1000 + i.to_i64() * 100) is .Some(m) { n += 1; assert m != first } }
+        assert n == 20 && !x.ta.is_trying()
+        assert up(mut x, "again", 60000) == "again"
+        ends(mut x)
+    }
+}
+
+test "messages get lost, doubled, mixed and changed, and nothing false or double comes through" (seed: u64) {
+    provide { Crypto } {
+        let (x, r) = (two(), std.rand.seeded(seed))
+        let (way, got_a, got_b): (Vec<(bool, Vec<u8>)>, Set<str>, Set<str>) = ([], Set.new(), Set.new())
+        let now: i64 = 1000
+        for i in 0..3000 {
+            now += (r.next() % 200).to_i64()
+            if i < 2900 {
+                if r.next() % 2 == 0 { let m = say_a(mut x, "a$i", now); if !m.is_empty() { way.push((true, m)) } }
+                if r.next() % 2 == 0 { let m = say_b(mut x, "b$i", now); if !m.is_empty() { way.push((false, m)) } }
+            }
+            if x.ta.tick(x.a, false, x.wall + now * 1000000, now) is .Some(m) { way.push((true, m)) }
+            if x.tb.tick(x.b, false, x.wall + now * 1000000, now) is .Some(m) { way.push((false, m)) }
+            for _ in 0..3 {
+                if way.is_empty() { break }
+                let (k, luck) = (r.next() % way.len(), r.next() % 10)
+                let (to, m) = way[k].clone()
+                if luck != 0 { let _ = way.try_remove(k) }
+                if luck == 1 { continue }
+                if luck == 2 { let at = r.next() % m.len(); m[at] ^= 1 << (r.next() % 8).to_u8() }
+                let h = if to { to_b(mut x, m, now) } else { to_a(mut x, m, now) }
+                let t = text(h)
+                if t != "" { assert t.starts_with(if to { "a" } else { "b" }); assert if to { got_b.insert(t) } else { got_a.insert(t) } }
+                for s in sends(h) { way.push((!to, s.clone())) }
+            }
+        }
+        assert got_a.len() > 700 && got_b.len() > 700
+        ends(mut x)
+    }
+}

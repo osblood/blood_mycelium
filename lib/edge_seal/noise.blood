@@ -1,0 +1,106 @@
+/// The handshake `Noise_IK_25519_AESGCM_SHA256`, as its specification has it (revision 34). Nothing in it is of our own.
+/// One message there, one back, and both have two keys that nobody else can have.
+namespace edge_seal
+
+priv const NAME: str = "Noise_IK_25519_AESGCM_SHA256"
+priv const TAG: u64 = 16
+
+/// The SymmetricState of the specification: a chain of keys, and a hash of all that was said.
+priv struct Hand { chain: Vec<u8>, hash: Vec<u8>, key: Vec<u8> = [], n: u64 = 0 }
+priv fn join(a: [u8], b: [u8]) -> Vec<u8> { let out = a.to_vec(); for x in b { out.push(x) }; out }
+
+priv fn hand_of(prologue: [u8], them: [u8]) -> Option<Hand> needs { Crypto } {
+    let h: Vec<u8> = Vec.filled(KEY, 0u8)
+    for i in 0..NAME.len() { h[i] = NAME.byte(i) }
+    let s = Hand { chain: h.clone(), hash: h }
+    if s.said(prologue) && s.said(them) { .Some(s) } else { .None }
+}
+priv fn Hand.said(mut s: Hand, text: [u8]) -> bool needs { Crypto } {
+    let out: Vec<u8> = Vec.filled(KEY, 0u8)
+    if Crypto.sha(s.hash, text, mut out) != 0 { return false }
+    s.hash = out
+    true
+}
+/// HKDF of the specification, with two results.
+priv fn two_of(chain: [u8], secret: [u8]) -> Option<(Vec<u8>, Vec<u8>)> needs { Crypto } {
+    let (t, a, b): (Vec<u8>, Vec<u8>, Vec<u8>) = (Vec.filled(KEY, 0u8), Vec.filled(KEY, 0u8), Vec.filled(KEY, 0u8))
+    let ok = Crypto.hmac(chain, secret, mut t) == 0 && Crypto.hmac(t, [1u8], mut a) == 0 && Crypto.hmac(t, join(a, [2u8]), mut b) == 0
+    std.mem.volatile_zero(mut t)
+    if ok { .Some((a, b)) } else { .None }
+}
+/// Mixes in what our secret and their key make together.
+priv fn Hand.mix(mut s: Hand, mine: [u8], theirs: [u8]) -> bool needs { Crypto } {
+    let x: Vec<u8> = Vec.filled(KEY, 0u8)
+    if Crypto.x_shared(mine, theirs, mut x) != 0 { return false }
+    let both = two_of(s.chain, x)
+    std.mem.volatile_zero(mut x)
+    let .Some((chain, key)) = both else { return false }
+    s.chain = chain
+    s.key = key
+    s.n = 0
+    true
+}
+priv fn Hand.hide(mut s: Hand, text: [u8]) -> Option<Vec<u8>> needs { Crypto } {
+    let out: Vec<u8> = Vec.filled(text.len + TAG, 0u8)
+    let h = Crypto.cipher(s.key, 1)
+    let ok = Crypto.seal(h, s.n, s.hash, text, mut out) == 0
+    Crypto.cipher_end(h)
+    s.n += 1
+    if ok && s.said(out) { .Some(out) } else { .None }
+}
+priv fn Hand.show(mut s: Hand, sealed: [u8]) -> Option<Vec<u8>> needs { Crypto } {
+    if sealed.len < TAG { return .None }
+    let out: Vec<u8> = Vec.filled(sealed.len - TAG, 0u8)
+    let h = Crypto.cipher(s.key, 0)
+    let ok = Crypto.open(h, s.n, s.hash, sealed, mut out) == 0
+    Crypto.cipher_end(h)
+    s.n += 1
+    if ok && s.said(sealed) { .Some(out) } else { .None }
+}
+
+/// The two keys at the end, and the hash of all that was said. `first` is for what the one who began sends.
+priv struct Agreed { first: Vec<u8>, second: Vec<u8>, hash: Vec<u8> }
+priv fn Hand.end(s: Hand) -> Option<Agreed> needs { Crypto } { if two_of(s.chain, []) is .Some((first, second)) { .Some(Agreed { first, second, hash: s.hash.clone() }) } else { .None } }
+
+/// Who began, and waits for the answer.
+priv struct Begun { s: Hand, fresh: Vec<u8> }
+/// `-> e, es, s, ss`. `fresh` is a secret made for this once.
+priv fn begin(mine: [u8], my_key: [u8], theirs: [u8], fresh: [u8], prologue: [u8], text: [u8]) -> Option<(Begun, Vec<u8>)> needs { Crypto } {
+    let .Some(s) = hand_of(prologue, theirs) else { return .None }
+    let e: Vec<u8> = Vec.filled(KEY, 0u8)
+    if Crypto.x_public(fresh, mut e) != 0 || !s.said(e) || !s.mix(fresh, theirs) { return .None }
+    let .Some(who) = s.hide(my_key) else { return .None }
+    if !s.mix(mine, theirs) { return .None }
+    let .Some(body) = s.hide(text) else { return .None }
+    .Some((Begun { s, fresh: fresh.to_vec() }, join(join(e, who), body)))
+}
+/// What came of the first message: whose key it was, what stood in it, and what is needed to answer.
+priv struct Came { s: Hand, fresh: Vec<u8>, them: Vec<u8>, text: Vec<u8> }
+priv fn hear_first(mine: [u8], my_key: [u8], prologue: [u8], m: [u8]) -> Option<Came> needs { Crypto } {
+    if m.len < KEY + KEY + TAG + TAG { return .None }
+    let .Some(s) = hand_of(prologue, my_key) else { return .None }
+    let e = m[0..KEY].to_vec()
+    if !s.said(e) || !s.mix(mine, e) { return .None }
+    let .Some(them) = s.show(m[KEY..2 * KEY + TAG]) else { return .None }
+    if !s.mix(mine, them) { return .None }
+    let .Some(text) = s.show(m[2 * KEY + TAG..m.len]) else { return .None }
+    .Some(Came { s, fresh: e, them, text })
+}
+/// `<- e, ee, se`.
+priv fn answer(mut c: Came, fresh: [u8], text: [u8]) -> Option<(Agreed, Vec<u8>)> needs { Crypto } {
+    let e: Vec<u8> = Vec.filled(KEY, 0u8)
+    if Crypto.x_public(fresh, mut e) != 0 || !c.s.said(e) || !c.s.mix(fresh, c.fresh) || !c.s.mix(fresh, c.them) { return .None }
+    let .Some(body) = c.s.hide(text) else { return .None }
+    let .Some(keys) = c.s.end() else { return .None }
+    .Some((keys, join(e, body)))
+}
+/// Leaves `b` as it was, so that a false answer does not stop the right one.
+priv fn hear_second(b: Begun, mine: [u8], m: [u8]) -> Option<(Agreed, Vec<u8>)> needs { Crypto } {
+    if m.len < KEY + TAG { return .None }
+    let s = b.s.clone()
+    let e = m[0..KEY].to_vec()
+    if !s.said(e) || !s.mix(b.fresh, e) || !s.mix(mine, e) { return .None }
+    let .Some(text) = s.show(m[KEY..m.len]) else { return .None }
+    let .Some(keys) = s.end() else { return .None }
+    .Some((keys, text))
+}

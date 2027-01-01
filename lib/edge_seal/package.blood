@@ -1,0 +1,10 @@
+/// Who a node is, and the seal between two of them: Noise IK with fresh keys every two minutes. No sockets, no clock, no program.
+Package {
+    name: "edge_seal"
+    // X25519, Ed25519, AES-256-GCM and SHA-256 are those of OpenSSL 3. On macOS its headers and library stand in openssl/.
+    ffi: Ffi {
+        symbols: ["edge_*"]
+        common: Link { c_sources: ["seal.c"], libs: ["crypto"] }
+        macos: Link { include_dirs: ["openssl/include"], lib_dirs: ["openssl/lib"] }
+    }
+}
