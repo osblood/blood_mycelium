@@ -419,7 +419,7 @@ pub fn Edge.close(mut e: Edge) needs { edge_seal.Crypto } {
 
 // For who looks.
 
-pub struct Neighbourhood { pub address: edge_seal.Address, pub at: fast_relay.Endpoint }
+@derive(std.Copy) pub struct Neighbourhood { pub address: edge_seal.Address, pub at: fast_relay.Endpoint }
 pub fn Edge.neighbours(e: Edge) -> Vec<Neighbourhood> { let out: Vec<Neighbourhood> = []; e.around.for_each() { who, n => if e.now - n.heard < CALLED_FOR { out.push(Neighbourhood { address: who, at: n.at }) } }; out }
 pub fn Edge.is_straight(e: Edge, who: edge_seal.Address) -> bool { if e.peer_at.get_cloned(who) is .Some(i) { e.peers[i].direct_at != 0 && e.now - e.peers[i].direct_at < DIRECT_FOR } else { false } }
 

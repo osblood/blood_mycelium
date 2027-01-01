@@ -25,7 +25,7 @@ pub fn main() -> u8 {
         try { go(args)?; 0 } catch { node_program.Wrong { why } => { std.sys.Stdio.eprintln("hmycelium_edge: $why"); 2 } }
     }
 }
-priv fn print(t: str) needs { std.sys.Stdio } { let _: Option<()> = try std.sys.Stdio.write_out(std.bytes.of_str(t)) }
+priv fn print(t: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str(t)) catch { std.sys.IoError { .. } => () } }
 priv fn go(args: Vec<str>) needs { std.sys.Host, edge_seal.Crypto, node_program.Udp, mycelium_node.Wires } fails { node_program.Wrong } {
     let w = node_program.words_of(args, ["--alone"])?
     let .Some(secret) = w.named.lookup("--secret") else { fail node_program.Wrong { why: "--secret FILE is needed" } }

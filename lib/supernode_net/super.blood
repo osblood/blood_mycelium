@@ -157,6 +157,8 @@ priv fn Super.take_edge(mut s: Super, i: u64, r: Row) needs { edge_seal.Crypto }
     s.relay.set_home(who, s.number)
     s.changed(who, r.bytes(), false)
 }
+/// For measuring: an edge that is here, without a link with it.
+pub fn Super.adopt(mut s: Super, r: Row) { let _ = s.places.insert(r.who.address, Place { home: s.number, counter: r.counter, epoch: s.epoch }); s.relay.set_home(r.who.address, s.number); s.changed(r.who.address, r.bytes(), false) }
 priv fn Super.changed(mut s: Super, who: edge_seal.Address, move row: Vec<u8>, gone: bool) {
     s.version += 1
     let _ = s.mine.insert(who, Mine { row, version: s.version, gone })

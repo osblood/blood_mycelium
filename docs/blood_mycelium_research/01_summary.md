@@ -5,6 +5,8 @@
 <!-- mdbooklet:image width="92%" align="center" caption="A packet passes two supernodes at most: every supernode can reach every other one directly" -->
 ![The path of a packet between two edges](svg/01_path.svg)
 
+**It was built after this research: see [What is built](08_built.md).**
+
 This research compares two designs, and has a prototype of the parts that decide it.
 
 | Question | Answer |

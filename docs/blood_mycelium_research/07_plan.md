@@ -1,21 +1,23 @@
 # Plan
 
-**First the real network card, as that is the largest thing we do not know. Then the library, then the two programs.**
+**The network works on one machine. Next come the ledger, two real machines, and somebody from outside who looks at the seal.**
 
-| Step | Done when |
+| Step | State |
 |---|---|
-| 1. New seal: Noise IK between edges, one key is one address | the vectors of Noise pass, and a lying supernode gets nowhere |
-| 2. Finding each other on a local network | three nodes do, also without internet, and when one comes back |
-| 3. XDP between two real machines | we know packets each second and delay over a real card |
-| 4. Library `supernode_table`: rows, signatures, who wins | a million edges and 4,000 supernodes in one test, with moves, losses and stops |
-| 5. Library `supernode_relay`: XDP, and the ordinary program beside it | both pass the same tests; a move loses no packet |
-| 6. `hmycelium_supernode`, and `hmycelium` that chooses one and has a second ready | a supernode is killed, and edges go on within three seconds |
-| 7. The list of supernodes in Foundry, with votes | a new one is in after two thirds said yes, and not before |
+| 1. Seal between edges: Noise IK, one key is one address | made and tested |
+| 2. Finding each other on a local network | made; three edges do, also without internet |
+| 3. Table, signed rows, who tells whom | made; tested with 4,000 links, and a million homes in the kernel |
+| 4. Relay in the kernel (XDP), and the same in the app | made; both decide the same |
+| 5. The two apps | made, not installed anywhere. See [What is built](08_built.md) |
+| 6. The list of supernodes from the Blood ledger, with votes | **waits for the ledger**; a file until then |
+| 7. XDP between two real machines | to do: it needs a second machine |
+| 8. Somebody from outside looks at the seal | to do, before it carries what matters |
+| 9. As a Hero service: hero_proc, methods, messages between services | to do, before it can take the place of `hmycelium` |
 
 ## Decided on 1 January 2027
 
 - It is our own network. It does not work together with the old one, and we install it on our own machines.
-- Supernodes agree together on a new supernode.
+- Supernodes agree together on a new supernode. The Blood ledger will hold their list and the votes.
 - Sealed at the source, opened at the destination, and XDP between the supernodes.
 
 ## To decide

@@ -2,11 +2,11 @@
 
 **Only the two edges can open what they send each other. Supernodes never have a key for it, also not for a moment, so nothing that goes wrong in a supernode or in XDP can show it.**
 
-This is the design for the new network. What the node does today stands at the end.
+The library `edge_seal` does it this way. What the old node does stands at the end.
 
 ## Who you are does not change
 
-Each edge makes one key pair, once, on its own machine. The secret half never leaves it. The address is a hash of the public half.
+Each edge makes one secret, once, on its own machine, and it never leaves it. Two key pairs come from it: one to agree on keys with another edge (X25519), one to sign where the edge is (Ed25519). The address is a hash of both public halves.
 
 So there is no service that says which key belongs to an address, and nobody who could lie about it:
 
@@ -48,16 +48,16 @@ XDP reads the head in front: to whom, from whom. Then it puts on a new outer hea
 
 ## Each edge has its whole address to itself
 
-The node of today gives each key a net: all addresses with the same first 64 bits, of which 57 come from the key. In the new network **one key is one address, and supernodes look up all of it**: 121 bits from the key. The weakness of [Two designs](02_two_designs.md) is then gone.
+The node of today gives each key a net: all addresses with the same first 64 bits, of which 57 come from the key. In the new network **one key is one address, and supernodes look up all of it**: 121 bits from the keys, in `600::/7`. The old network has `400::/7`, so a machine can be in both while we move. The weakness of [Two designs](02_two_designs.md) is then gone.
 
 ## A new supernode
 
-There is no boss. The supernodes agree, in the shared Foundry:
+**This is not made yet.** The list will come from the Blood ledger, which is worked on elsewhere; until then it is a file. What we need of it: there is no boss, and the supernodes agree.
 
 1. The new one writes its request: key, public address, region, who runs it. It signs this.
 2. The others test that it can be reached, and sign a yes.
 3. With a yes of **two thirds** of the supernodes of that moment it is one.
-4. **Everybody counts the signatures themselves.** That something stands in Foundry means nothing without them. So it does not matter who could write there.
+4. **Everybody counts the signatures themselves.** So it does not matter who could write there.
 
 Removing one goes the same way. The first three are written into the program.
 
@@ -70,4 +70,4 @@ The node of today seals from edge to edge too, and takes the address from the ke
 
 ## Before we trust it
 
-Use Noise as it is written, with its test vectors, and invent nothing. Then tests that attack: a supernode that changes, repeats, swaps and lies, and each must fail. Then somebody from outside reviews it. Until then it is new code.
+It is Noise as it is written, and it gives the bytes of two published sets of test vectors. Tests attack it with changed, repeated and old messages, and a false sender, and all fail. **Nobody from outside has looked at it yet. That has to happen before it carries what matters.**

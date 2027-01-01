@@ -61,5 +61,3 @@ pub fn kernel_try(h: i64, packet: [u8], index: i32) -> (i64, Vec<u8>) needs { Ke
     if r < 0 { return (r, []) }
     (r >> 16, out.slice(0, (r & 0xffff).to_u64()))
 }
-/// Nanoseconds for one packet.
-pub fn kernel_time(h: i64, packet: [u8], index: i32, repeat: i32) -> i64 needs { Kernel } { let out: Vec<u8> = Vec.filled(2048, 0u8); Kernel.try_(h, packet, index, repeat, mut out) }
