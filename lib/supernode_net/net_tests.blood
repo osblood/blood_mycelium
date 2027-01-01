@@ -240,6 +240,23 @@ test "a supernode that says goodbye, and one that comes, cost no packet" {
     }
 }
 
+test "a goodbye that is lost is said again, before the supernode stops" {
+    provide { edge_seal.Crypto } {
+        let n = net(6, 3, 8)
+        n.run(3000)
+        assert n.edges[0].links[0].number == 0 && n.edges[3].links[0].number == 0
+        // Not one of the first goodbyes arrives.
+        n.supers[0].leave()
+        assert n.supers[0].out.len() >= 2
+        n.supers[0].out.clear()
+        n.run(600)
+        for e in n.edges { assert e.links[0].number != 0 }
+        n.supers[0].close()
+        n.super_on[0] = false
+        n.end()
+    }
+}
+
 test "both supernodes of an edge stop at once, and it finds a third one in less than four seconds" {
     provide { edge_seal.Crypto } {
         let n = net(4, 4, 9)

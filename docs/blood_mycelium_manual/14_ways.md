@@ -50,7 +50,7 @@ Times are there and back. A step is a link between two supernodes: three steps a
 
 ## Why nothing goes in circles
 
-- Each packet counts down, and the fifth supernode throws it away. `traffic` shows these as `too far`; it should stay 0.
+- Each packet counts down, and the fifth supernode throws it away. `traffic` shows these as `too far`; it should stay close to 0. A few can come when an edge moves to another supernode while packets to it are on a way over four: the old one sends them on, and that is one too many. TCP sends them again.
 - A supernode that passes on for another one takes a detour itself only when enough steps are left, and never back to where the packet came from.
 - It offers a way only when that is short enough to be used.
 

@@ -58,7 +58,7 @@ pub struct Super {
     pub epoch: u64, pub version: u64 = 0, priv log: Vec<(u64, edge_seal.Address)> = [],
     priv news: Vec<(u32, u32)> = [], priv sought: i64 = 0, priv sought_at: u64 = 0, priv dice: std.rand.Rng, priv carries: u64 = CARRY_EACH_SECOND, priv tokens: u64 = NEW_EACH_SECOND, priv filled: i64 = 0, priv swept: i64 = 0,
     /// It takes edges: from when it knows where all others are, until it stops.
-    pub ready: bool = false, priv leaving: bool = false, priv started: i64 = 0,
+    pub ready: bool = false, priv leaving: bool = false, priv said_leave: i64 = 0, priv started: i64 = 0,
 }
 pub fn super_of(me: edge_seal.Identity, number: u32, key: std.crypto.SipKey, wall: i64, now: i64) -> Super {
     Super {
@@ -147,6 +147,7 @@ pub fn Super.hear(mut s: Super, from: fast_relay.Endpoint, move m: Vec<u8>) need
 
 // Edges.
 
+priv const SAY_LEAVE: i64 = 200
 /// An edge that comes too early would send to others of whom this one does not know yet where they are.
 priv fn Super.takes(mut s: Super) -> bool {
     if s.leaving { return false }
@@ -162,6 +163,11 @@ priv fn Super.takes(mut s: Super) -> bool {
 /// It is going to stop: its edges must go to another one now. Call it a second before [[Super.close]], and pass packets on until then.
 pub fn Super.leave(mut s: Super) needs { edge_seal.Crypto } {
     s.leaving = true
+    s.say_leave()
+}
+/// It is said again until it stops: an edge that missed it would only see after two seconds that nobody answers.
+priv fn Super.say_leave(mut s: Super) needs { edge_seal.Crypto } {
+    s.said_leave = s.now
     for i in 0..s.nears.len() {
         let (who, to) = (s.nears[i].who, s.nears[i].at)
         if s.nears[i].talk.is_up(s.now) { if s.nears[i].talk.send(s.me, fast_relay.under(who, s.me.public.address), [LEAVE], s.wall, s.now) is .Some(x) { s.link(to, x) } }
@@ -409,6 +415,7 @@ priv fn Super.take_row(mut s: Super, n: u32, r: Row, gone: bool, epoch: u64) nee
 /// What is due. Call it about ten times each second.
 pub fn Super.tick(mut s: Super) needs { edge_seal.Crypto } {
     let now = s.now
+    if s.leaving && now - s.said_leave >= SAY_LEAVE { s.say_leave() }
     if now - s.filled >= 1000 { s.filled = now; s.tokens = NEW_EACH_SECOND; s.carries = CARRY_EACH_SECOND; s.tick_edges() }
     let (every, lost) = (beat_every(s), s.detours().0 + s.detours().1)
     // While a way is broken, this often we see whether it is good again.
