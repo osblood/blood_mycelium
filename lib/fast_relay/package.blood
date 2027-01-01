@@ -1,0 +1,5 @@
+/// The fast router of a supernode: each packet is looked up, gets a new head, and leaves. The same rules in Blood and in the kernel (XDP).
+Package {
+    name: "fast_relay"
+    deps: [Dep { name: "edge_seal", source: .Path { path: "../edge_seal" }, allow_ffi: true }]
+}

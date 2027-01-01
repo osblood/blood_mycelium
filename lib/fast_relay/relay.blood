@@ -1,0 +1,68 @@
+/// The rules by which a supernode passes packets on. relay.bpf.c has the same ones, for the kernel: a change here is a change there.
+namespace fast_relay
+
+/// One that packets come from and go to. `ours` is the key for what comes from it, `theirs` for what goes to it.
+@derive(std.Copy, std.Eq) pub struct Hop { pub at: Endpoint, pub ours: TagKey = TagKey {}, pub theirs: TagKey = TagKey {} }
+
+/// For the tables of the kernel: what became different.
+@derive(std.Copy) pub enum Change {
+    Near { who: edge_seal.Address, hop: Hop }, Far { who: edge_seal.Address },
+    Super { number: u32, hop: Hop }, NoSuper { number: u32 },
+    Home { who: edge_seal.Address, number: u32 }, NoHome { who: edge_seal.Address },
+}
+@derive(std.Copy) pub struct Counts { pub relayed: u64 = 0, pub bad_tag: u64 = 0, pub no_edge: u64 = 0, pub hops: u64 = 0 }
+
+pub struct Relay {
+    pub me: u32,
+    /// Edges that have a link with us, also those whose home is elsewhere.
+    priv near: std.SecureMap<edge_seal.Address, Hop>, priv supers: Map<u32, Hop> = Map.new(),
+    /// Of every edge of the whole network, the supernode where it is.
+    priv homes: std.SecureMap<edge_seal.Address, u32>,
+    /// Kept only when there is a kernel to tell.
+    pub changes: Vec<Change> = [], pub tells: bool = false, pub counts: Counts = Counts {},
+}
+pub fn relay_of(me: u32, key: std.crypto.SipKey) -> Relay { Relay { me, near: std.SecureMap.with_key(key), homes: std.SecureMap.with_key(key) } }
+priv fn Relay.tell(mut r: Relay, c: Change) { if r.tells { r.changes.push(c) } }
+
+pub fn Relay.set_near(mut r: Relay, who: edge_seal.Address, hop: Hop) {
+    if r.near.get_cloned(who) is .Some(h) { if h == hop { return () } }
+    let _ = r.near.insert(who, hop)
+    r.tell(.Near { who, hop })
+}
+pub fn Relay.drop_near(mut r: Relay, who: edge_seal.Address) { if r.near.remove(who) is .Some(_) { r.tell(.Far { who }) } }
+pub fn Relay.set_super(mut r: Relay, number: u32, hop: Hop) {
+    if r.supers.get_cloned(number) is .Some(h) { if h == hop { return () } }
+    let _ = r.supers.insert(number, hop)
+    r.tell(.Super { number, hop })
+}
+pub fn Relay.drop_super(mut r: Relay, number: u32) { if r.supers.remove(number) is .Some(_) { r.tell(.NoSuper { number }) } }
+pub fn Relay.set_home(mut r: Relay, who: edge_seal.Address, number: u32) {
+    if r.homes.get_cloned(who) is .Some(n) { if n == number { return () } }
+    let _ = r.homes.insert(who, number)
+    r.tell(.Home { who, number })
+}
+pub fn Relay.drop_home(mut r: Relay, who: edge_seal.Address) { if r.homes.remove(who) is .Some(_) { r.tell(.NoHome { who }) } }
+pub fn Relay.home_of(r: Relay, who: edge_seal.Address) -> Option<u32> { r.homes.get_cloned(who) }
+pub fn Relay.edges(r: Relay) -> u64 { r.homes.len() }
+
+/// A packet of the kind PACKET, from `from`. It gets its new head, and the result says where it goes. `.None`: it is dropped.
+/// 1. The head must have the tag of the one it comes from: an edge can only send as itself.
+/// 2. To the home of the receiver; when that is here, to the edge itself.
+/// 3. Each time one hop less, so that nothing goes round for ever.
+pub fn Relay.pass(mut r: Relay, from: Endpoint, mut m: Vec<u8>) -> Option<Endpoint> {
+    let .Some(h) = head_at(m) else { return .None }
+    let came = if h.from == EDGE { r.near.get_cloned(h.src) } else { r.supers.get_cloned(h.from) }
+    let .Some(c) = came else { r.counts.bad_tag += 1; return .None }
+    if c.at != from || !has_tag(c.ours, m) { r.counts.bad_tag += 1; return .None }
+    if h.hops < 2 { r.counts.hops += 1; return .None }
+    let .Some(home) = r.homes.get_cloned(h.dst) else { r.counts.no_edge += 1; return .None }
+    let to = if home == r.me { r.near.get_cloned(h.dst) } else { r.supers.get_cloned(home) }
+    let .Some(t) = to else { r.counts.no_edge += 1; return .None }
+    if !t.theirs.is_set() { r.counts.no_edge += 1; return .None }
+    m[2] = h.hops - 1
+    std.bytes.store_u32_be_slice(mut m, 4, r.me)
+    let tag = tag_of(t.theirs, m)
+    std.bytes.store_u64_le_slice(mut m, 40, tag)
+    r.counts.relayed += 1
+    .Some(t.at)
+}
