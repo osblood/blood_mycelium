@@ -7,6 +7,7 @@ server/stamp.blood
 !/lib/edge_seal/
 !/lib/fast_relay/
 !/lib/supernode_net/
+!/lib/node_program/
 /lib/edge_seal/openssl/
 /lib/mycelium_node/openssl/
 __pycache__/

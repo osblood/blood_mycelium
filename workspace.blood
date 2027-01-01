@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.29"
-    members: ["server", "lib/mycelium_node", "lib/edge_seal", "lib/fast_relay", "lib/supernode_net", "lib/rpcbin", "lib/command_line"]
+    members: ["server", "lib/mycelium_node", "lib/edge_seal", "lib/fast_relay", "lib/supernode_net", "lib/node_program", "edge", "supernode", "lib/rpcbin", "lib/command_line"]
 }

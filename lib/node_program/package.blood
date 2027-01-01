@@ -1,0 +1,10 @@
+/// What the two programs of the network share: their socket, the clock, the file with the secret, and the list of supernodes.
+Package {
+    name: "node_program"
+    ffi: Ffi { symbols: ["node_*"], common: Link { c_sources: ["udp.c"] } }
+    deps: [
+        Dep { name: "edge_seal", source: .Path { path: "../edge_seal" }, allow_ffi: true },
+        Dep { name: "fast_relay", source: .Path { path: "../fast_relay" }, allow_ffi: true },
+        Dep { name: "supernode_net", source: .Path { path: "../supernode_net" }, allow_ffi: true },
+    ]
+}

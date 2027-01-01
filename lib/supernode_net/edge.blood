@@ -62,6 +62,8 @@ pub struct Edge {
     /// Whom we talk with: nobody but these, when there is a list. It holds whole addresses, and an address is a key.
     pub only: Option<Set<edge_seal.Address>> = .None,
     pub discovery: bool = true,
+    /// Our own port, which a call tells to the others.
+    pub port: u16 = 0,
     /// The first is the one where we are; the second is for when that is gone.
     pub links: Vec<Link> = [], priv far: Vec<Far> = [],
     priv peers: Vec<Peer> = [], priv peer_at: std.SecureMap<edge_seal.Address, u64>, priv around: std.SecureMap<edge_seal.Address, Neighbour>,
@@ -176,19 +178,20 @@ pub fn Edge.hear(mut e: Edge, from: fast_relay.Endpoint, m: [u8]) needs { edge_s
 }
 /// Somebody on our own network says who it is. That it is so is shown by the handshake; until then it is only a place to try.
 priv fn Edge.hear_call(mut e: Edge, from: fast_relay.Endpoint, body: [u8], answer: bool) needs { edge_seal.Crypto } {
-    if !e.discovery || body.len != edge_seal.PUBLIC { return () }
+    if !e.discovery || body.len != edge_seal.PUBLIC + 2 { return () }
     let .Some(p) = edge_seal.public_at(body, 0) else { return () }
-    let who = p.address
+    let (who, at) = (p.address, fast_relay.Endpoint { hi: from.hi, lo: from.lo, scope: from.scope, port: std.bytes.load_u16_be(body, edge_seal.PUBLIC) })
     if who == e.address() || !e.may(who) { return () }
     let known = e.around.contains(who)
     if !known && e.around.len() >= NEIGHBOURS { return () }
     if e.peer_at.get_cloned(who) is .Some(i) { if e.peers[i].talks.is_empty() { e.take_keys(i, p) } }
-    let _ = e.around.insert(who, Neighbour { public: p, at: from, heard: e.now })
-    if answer { e.out.push(Out { to: from, bytes: e.call(fast_relay.CALLED) }) }
+    let _ = e.around.insert(who, Neighbour { public: p, at, heard: e.now })
+    if answer { e.out.push(Out { to: at, bytes: e.call(fast_relay.CALLED) }) }
 }
 priv fn Edge.call(e: Edge, kind: u8) -> Vec<u8> {
     let b = std.bytes.Bytes.with_capacity(edge_seal.PUBLIC)
     e.me.public.put(mut b)
+    b.push_u16_be(e.port)
     fast_relay.packet(fast_relay.Head { kind, dst: edge_seal.Address {}, src: e.address() }, fast_relay.TagKey {}, b.view_of())
 }
 priv fn Edge.take_keys(mut e: Edge, i: u64, p: edge_seal.Public) needs { edge_seal.Crypto } {

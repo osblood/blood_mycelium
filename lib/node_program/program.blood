@@ -1,0 +1,114 @@
+namespace node_program
+
+pub shareable extern service Udp {
+    pub fn open(port: i32) -> i32 = "node_udp"
+    pub fn port(fd: i32) -> i32 = "node_port"
+    priv fn recv(fd: i32, mut out: [u8]) -> i64 = "node_recv"
+    priv fn send(fd: i32, packets: [u8]) -> i32 = "node_send"
+    pub fn us() -> i64 = "node_us"
+    pub fn wall() -> i64 = "node_wall"
+    pub fn begin() = "node_begin"
+    pub fn stopped() -> i32 = "node_stopped"
+    priv fn keep(path: [u8], bytes: [u8]) -> i32 = "node_keep"
+}
+priv const HEAD: u64 = 24
+pub const ROOM: u64 = 64 * 2072
+
+/// What came, in the order in which it came. `room` has ROOM bytes and is used again each time.
+pub fn take(fd: i32, mut room: Vec<u8>) -> Vec<(fast_relay.Endpoint, Vec<u8>)> needs { Udp } {
+    let n = Udp.recv(fd, mut room)
+    let (out, at): (Vec<(fast_relay.Endpoint, Vec<u8>)>, u64) = ([], 0)
+    while at.to_i64() < n {
+        let len = std.bytes.load_u16_be(room, at).to_u64()
+        let from = fast_relay.Endpoint { hi: std.bytes.load_u64_be(room, at + 4), lo: std.bytes.load_u64_be(room, at + 12), port: std.bytes.load_u16_be(room, at + 2), scope: std.bytes.load_u32_be(room, at + 20) }
+        out.push((from, room.slice(at + HEAD, at + HEAD + len)))
+        at += HEAD + len
+    }
+    out
+}
+pub fn send_all(fd: i32, all: Vec<supernode_net.Out>) needs { Udp } {
+    if all.is_empty() { return () }
+    let b = std.bytes.Bytes.with_capacity(all.len() * 200)
+    for o in all {
+        b.push_u16_be(o.bytes.len().to_u16())
+        b.push_u16_be(o.to.port)
+        b.push_u64_be(o.to.hi)
+        b.push_u64_be(o.to.lo)
+        b.push_u32_be(o.to.scope)
+        b.push_bytes(o.bytes)
+    }
+    let _ = Udp.send(fd, b.view_of())
+}
+
+/// A number, when it is not more than `most`.
+pub fn number_in(t: str, most: u64) -> Option<u64> { let n: Option<u64> = try std.num.parse_u64(t); if n is .Some(x) { if x <= most { .Some(x) } else { .None } } else { .None } }
+
+/// `1.2.3.4:9660` or `[2a01::1]:9660`.
+pub fn endpoint_in(t: str) -> Option<fast_relay.Endpoint> {
+    let .Some(i) = last_colon(t) else { return .None }
+    let .Some(port) = number_in(t[i + 1..t.len()], 65535) else { return .None }
+    let host = t[0..i].clone()
+    if port == 0 { return .None }
+    if host.starts_with("[") && host.ends_with("]") {
+        let .Ok(a) = try std.sys.Ipv6Addr.parse(host[1..host.len() - 1]) else { return .None }
+        return .Some(fast_relay.Endpoint { hi: a.hi, lo: a.lo, port: port.to_u16() })
+    }
+    let v: u64 = 0
+    let parts = host.split(".")
+    if parts.len() != 4 { return .None }
+    for p in parts { let .Some(n) = number_in(p, 255) else { return .None }; v = v << 8 | n }
+    .Some(fast_relay.Endpoint { lo: 0xffff00000000 | v, port: port.to_u16() })
+}
+priv fn last_colon(t: str) -> Option<u64> { let i = t.len(); while i > 0 { i -= 1; if t.byte(i) == ':' { return .Some(i) } }; .None }
+
+/// The list of supernodes as it stands in a file until the ledger has it. One on a line: NUMBER KEY ENDPOINT [AREA]. What follows # is for people.
+pub fn list_in(text: str) -> Vec<supernode_net.Known> fails { Wrong } {
+    let (out, line): (Vec<supernode_net.Known>, u64) = ([], 0)
+    for l in text.lines() {
+        line += 1
+        let words = [w.clone() for w in l.split(" ") if !w.is_empty()]
+        if words.is_empty() || words[0].starts_with("#") { continue }
+        if words.len() < 3 { fail Wrong { why: "line $line: NUMBER KEY ENDPOINT are needed" } }
+        let .Some(number) = number_in(words[0], 65000) else { fail Wrong { why: "line $line: ${words[0]} is no number from 0 to 65000" } }
+        let .Some(public) = edge_seal.public_in(words[1]) else { fail Wrong { why: "line $line: this is no key" } }
+        let .Some(at) = endpoint_in(words[2]) else { fail Wrong { why: "line $line: ${words[2]} is no endpoint" } }
+        for o in out { if o.number.to_u64() == number || o.public.address == public.address { fail Wrong { why: "line $line: this number or key stands there twice" } } }
+        out.push(supernode_net.Known { number: number.to_u32(), public, at, area: if words.len() > 3 { words[3].clone() } else { "" } })
+    }
+    out
+}
+pub struct Wrong { pub why: str }
+pub fn list_from(path: str) -> Vec<supernode_net.Known> needs { std.sys.Fs } fails { Wrong } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(t) = text else { fail Wrong { why: "$path: cannot be read" } }
+    list_in(t)?
+}
+
+/// The secret of a node, 64 hex digits in a file that only its owner can read. Made when it is not there.
+pub fn identity_from(path: str) -> edge_seal.Identity needs { std.sys.Fs, edge_seal.Crypto, Udp } fails { Wrong } {
+    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => true }) {
+        let .Some(s) = edge_seal.random(edge_seal.KEY) else { fail Wrong { why: "no random numbers" } }
+        let e = Udp.keep(std.bytes.of_str(path), std.bytes.of_str(std.enc.hex_str(s)))
+        if e != 0 { fail Wrong { why: "$path: cannot be written ($e)" } }
+    }
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    if text is .Some(t) { let b: Option<Vec<u8>> = try std.enc.hex_decode_vec(t.trim()); if b is .Some(x) { if edge_seal.identity_of(x) is .Some(i) { return i } } }
+    fail Wrong { why: "$path: is no secret of a node" }
+}
+pub fn table_key() -> std.crypto.SipKey needs { edge_seal.Crypto } { let b: [u8; 16] = [0u8; 16]; let r = edge_seal.random(16) ?? Vec.filled(16, 0u8); for i in 0..16 { b[i] = r[i] }; std.crypto.SipKey.from_bytes(b) }
+
+/// `--name value` and `--name`, in any order after the command.
+pub struct Words { pub command: str = "", pub named: Map<str, str> = Map.new() }
+pub fn words_of(args: Vec<str>, alone: Vec<str>) -> Words fails { Wrong } {
+    let (w, i): (Words, u64) = (Words {}, 1)
+    if !args.is_empty() { w.command = args[0].clone() }
+    while i < args.len() {
+        let n = args[i].clone()
+        if !n.starts_with("--") { fail Wrong { why: "$n: what is this?" } }
+        if alone.contains(n) { let _ = w.named.insert(n, "yes"); i += 1; continue }
+        if i + 1 >= args.len() { fail Wrong { why: "$n needs a value" } }
+        let _ = w.named.insert(n, args[i + 1].clone())
+        i += 2
+    }
+    w
+}

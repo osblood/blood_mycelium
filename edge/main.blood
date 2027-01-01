@@ -1,0 +1,115 @@
+/// An edge: it gives the machine one address for ever, and seals all that goes to others.
+namespace hmycelium_edge
+
+priv const HELP: str = "hmycelium_edge: brings this machine into the network
+
+  key --secret FILE         the public key and the address; the secret is made when it is not there
+  run --secret FILE [--list FILE] [--port 0] [--tun NAME] [--only FILE] [--alone] [--say SECONDS]
+      --list    the supernodes, one on a line: NUMBER KEY ENDPOINT [AREA]. Without it only machines on the same network are found. It is read again when it changes
+      --tun     the name of the network interface, sn0 when not given. Needs root
+      --only    talk with these addresses and nobody else, one on a line. It is read again when it changes
+      --alone   do not call on the own network
+"
+/// With this size all fits in a packet of 1492 bytes, over IPv6 too.
+priv const MTU: i32 = 1360
+/// Calls go to this port. The old network has another one.
+priv const CALLS: i32 = 9661
+priv const UDP: u64 = 1
+priv const TUN: u64 = 2
+priv const EAR: u64 = 3
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, edge_seal.Crypto, node_program.Udp, mycelium_node.Wires } {
+        let args = std.os.args()
+        if args.is_empty() || args[0] == "--help" { print(HELP); return 0 }
+        try { go(args)?; 0 } catch { node_program.Wrong { why } => { std.sys.Stdio.eprintln("hmycelium_edge: $why"); 2 } }
+    }
+}
+priv fn print(t: str) needs { std.sys.Stdio } { let _: Option<()> = try std.sys.Stdio.write_out(std.bytes.of_str(t)) }
+priv fn go(args: Vec<str>) needs { std.sys.Host, edge_seal.Crypto, node_program.Udp, mycelium_node.Wires } fails { node_program.Wrong } {
+    let w = node_program.words_of(args, ["--alone"])?
+    let .Some(secret) = w.named.lookup("--secret") else { fail node_program.Wrong { why: "--secret FILE is needed" } }
+    let me = node_program.identity_from(secret)?
+    match w.command {
+        "key" => print("${me.public.text()} ${me.public.address.text()}\n"),
+        "run" => run(me, w)?,
+        _ => fail node_program.Wrong { why: "${w.command}: what is this? See --help" },
+    }
+}
+priv fn addresses_in(text: str) -> Option<Set<edge_seal.Address>> {
+    let out: Set<edge_seal.Address> = Set.new()
+    for l in text.lines() {
+        let t = l.trim()
+        if t.is_empty() || t.starts_with("#") { continue }
+        let .Ok(a) = try std.sys.Ipv6Addr.parse(t) else { return .None }
+        let _ = out.insert(edge_seal.Address { hi: a.hi, lo: a.lo })
+    }
+    .Some(out)
+}
+
+priv fn run(me: edge_seal.Identity, w: node_program.Words) needs { std.sys.Host, edge_seal.Crypto, node_program.Udp, mycelium_node.Wires } fails { node_program.Wrong } {
+    let e = supernode_net.edge_of(me, node_program.table_key())
+    let (list, only) = (w.named.lookup("--list") ?? "", w.named.lookup("--only") ?? "")
+    if list != "" { e.set_known(node_program.list_from(list)?) }
+    // A list that cannot be read lets nobody in, and certainly not everybody.
+    if only != "" { e.only = .Some(Set.new()) }
+    e.discovery = !w.named.contains("--alone")
+    let port = if w.named.lookup("--port") is .Some(t) { (node_program.number_in(t, 65535) ?? 0).to_u16() } else { 0 }
+    let say = if w.named.lookup("--say") is .Some(t) { (node_program.number_in(t, 86400) ?? 0).to_i64() } else { 0 }
+    let fd = node_program.Udp.open(port.to_i32())
+    if fd < 0 { fail node_program.Wrong { why: "port $port: cannot be used ($fd)" } }
+    e.port = node_program.Udp.port(fd).to_u16()
+    let name = std.bytes.of_str(w.named.lookup("--tun") ?? "sn0")
+    let tun = mycelium_node.Wires.tun_open(name)
+    if tun < 0 { fail node_program.Wrong { why: "the interface cannot be made ($tun). Is this root?" } }
+    let (own, all) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    e.address().put(mut own)
+    edge_seal.Address { hi: 3 << 57 }.put(mut all)
+    let set = mycelium_node.Wires.tun_set(name, own.view_of(), all.view_of(), 7, MTU)
+    if set != 0 { fail node_program.Wrong { why: "the interface does not get its address ($set)" } }
+    let ear = if e.discovery { mycelium_node.Wires.ear(CALLS) } else { -1 }
+    if e.discovery && ear < 0 { print("nobody on the own network can be heard ($ear)\n") }
+    print("edge ${e.address().text()}, port ${e.port}\n")
+    node_program.Udp.begin()
+    let poll = mycelium_node.Wires.poll_new()
+    let _ = mycelium_node.Wires.watch(poll, fd, UDP, 0)
+    let _ = mycelium_node.Wires.watch(poll, tun, TUN, 0)
+    if ear >= 0 { let _ = mycelium_node.Wires.watch(poll, ear, EAR, 0) }
+    let (room, tokens, one): (Vec<u8>, Vec<u8>, Vec<u8>) = (Vec.filled(node_program.ROOM, 0u8), Vec.filled(64, 0u8), Vec.filled(2048, 0u8))
+    let (ticked, said, looked, was_list, was_only): (i64, i64, i64, str, str) = (0, 0, -10000, "", "")
+    while node_program.Udp.stopped() == 0 {
+        let n = mycelium_node.Wires.wait(poll, mut tokens, std.num.clamp(100 - (node_program.Udp.us() / 1000 - ticked), 0, 100).to_i32())
+        e.us = node_program.Udp.us()
+        e.now = e.us / 1000
+        e.wall = node_program.Udp.wall()
+        if e.now - looked >= 2000 {
+            looked = e.now
+            if only != "" { let t: Option<str> = try std.sys.Fs.read_text(only); if t is .Some(x) { if x != was_only { was_only = x.clone(); if addresses_in(x) is .Some(s) { e.only = .Some(s) } else { print("$only: a line is no address; the list of before stays\n") } } } }
+            if list != "" { let t: Option<str> = try std.sys.Fs.read_text(list); if t is .Some(x) { if x != was_list { was_list = x.clone(); try { e.set_known(node_program.list_in(x)?) } catch { node_program.Wrong { why } => print("$list: $why\n") } } } }
+        }
+        for i in 0..std.num.max(n, 0).to_u64() {
+            match std.bytes.load_u64_le(tokens, i * 8) {
+                UDP => for (from, m) in node_program.take(fd, mut room) { e.hear(from, m) },
+                TUN => for _ in 0..64 { let k = mycelium_node.Wires.tun_read(tun, mut one); if k <= 0 { break }; let _ = e.send(one[0..k.to_u64()]) },
+                _ => for _ in 0..16 {
+                    let (from, scope): (Vec<u8>, Vec<u8>) = (Vec.filled(16, 0u8), Vec.filled(4, 0u8))
+                    let k = mycelium_node.Wires.hear(ear, mut one, mut from, mut scope)
+                    if k < 0 { break }
+                    if k > 0 { e.hear(fast_relay.Endpoint { hi: std.bytes.load_u64_be(from, 0), lo: std.bytes.load_u64_be(from, 8), scope: std.bytes.load_u32_be(scope, 0) }, one[0..k.to_u64()]) }
+                },
+            }
+        }
+        if e.now - ticked >= 100 { ticked = e.now; e.tick() }
+        node_program.send_all(fd, std.mem.take(mut e.out))
+        for p in std.mem.take(mut e.up) { let _ = mycelium_node.Wires.tun_write(tun, p) }
+        for c in std.mem.take(mut e.calls) { if ear >= 0 { let _ = mycelium_node.Wires.call(ear, CALLS, c) } }
+        if say > 0 && e.now - said >= say * 1000 {
+            said = e.now
+            let first = if e.links.is_empty() { "none" } else { "${e.links[0].number} (${e.links[0].us} us)" }
+            print("supernode $first attached ${e.is_attached()} ready ${e.links.len()} around ${e.neighbours().len()} sent ${e.counts.sent} straight ${e.counts.sent_direct} came ${e.counts.received} refused ${e.counts.refused} moves ${e.counts.moves}${if e.clock_is_wrong() { " THE CLOCK OF THIS MACHINE IS WRONG" } else { "" }}\n")
+        }
+    }
+    e.close()
+    node_program.send_all(fd, std.mem.take(mut e.out))
+    print("stopped\n")
+}
