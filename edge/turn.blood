@@ -20,7 +20,7 @@ priv const LOOK_FIRST: i64 = 5000
 priv const LOOK_MOST: i64 = 60000
 /// UDP answered and did not last: then `most` doubles too, up to an hour.
 priv const LOOK_SELDOM: i64 = 3600000
-pub struct Way { pub tcp: bool = false, good: i64 = 0, since: i64 = 0, looked: i64 = 0, every: i64 = LOOK_FIRST, most: i64 = LOOK_MOST, came_back: bool = false }
+@derive(std.Copy) pub struct Way { pub tcp: bool = false, good: i64 = 0, since: i64 = 0, looked: i64 = 0, every: i64 = LOOK_FIRST, most: i64 = LOOK_MOST, came_back: bool = false }
 /// Whether it is another way from now on. `answered`: a supernode said something over UDP, while TCP is used.
 pub fn Way.next(mut w: Way, use: edge.TcpUse, attached: bool, answered: bool, now: i64) -> bool {
     let was = w.tcp
