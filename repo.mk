@@ -53,6 +53,8 @@ test-supernodes: supernodes ## Both as real services, in networks of their own o
 test-iperf: supernodes ## iperf3, TCP and UDP, over the tun interface of two edges in containers, over one to four supernodes, by the app and by the kernel. Needs sudo
 	@sudo -n docker image inspect localhost/test_mycelium_sim:1 > /dev/null 2>&1 || podman save localhost/test_mycelium_sim:1 | sudo -n docker load
 	@integration_test/iperf.py
+test-speed: supernodes ## More about speed: sizes of packets, many connections, processor time, far lines that lose packets, and the node of before beside it. Writes docs/blood_mycelium_manual/08_measured.md. Ten minutes. Needs sudo, and target/hmycelium from make release
+	@integration_test/perf.py near line page
 simulate: sim-ready ## 20 supernodes and 100 edges in one container, on a small internet of its own: what works, how fast, and what breaks. Seven minutes; drives it with hflow; writes docs/blood_mycelium_research/09_simulated.md
 	@lab test --hflow --scenario network
 	@python3 simulator/report.py

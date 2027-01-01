@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 250" width="960" height="250" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="One secret gives two key pairs, and their public halves give the address">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto-start-reverse"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto-start-reverse"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="250" fill="#0a0a0a"/>
+<rect x="20" y="80" width="200" height="82" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/>
+<text x="32" y="105" font-size="14" fill="#f4f1ee" font-weight="600">One secret</text>
+<text x="32" y="125" font-size="13" fill="#c9c3bc">32 random bytes,</text>
+<text x="32" y="144" font-size="13" fill="#c9c3bc">never leaves here</text>
+<rect x="300" y="24" width="240" height="82" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="312" y="49" font-size="14" fill="#f4f1ee" font-weight="600">A key to sign</text>
+<text x="312" y="69" font-size="13" fill="#c9c3bc">proves what the edge</text>
+<text x="312" y="88" font-size="13" fill="#c9c3bc">says to everybody</text>
+<rect x="300" y="136" width="240" height="82" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="312" y="161" font-size="14" fill="#f4f1ee" font-weight="600">A key to agree</text>
+<text x="312" y="181" font-size="13" fill="#c9c3bc">makes a secret with</text>
+<text x="312" y="200" font-size="13" fill="#c9c3bc">one other edge</text>
+<line x1="224" y1="110" x2="296" y2="70" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<line x1="224" y1="132" x2="296" y2="172" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="630" y="80" width="310" height="82" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/>
+<text x="642" y="105" font-size="14" fill="#f4f1ee" font-weight="600">The address, in 600::/7</text>
+<text x="642" y="125" font-size="13" fill="#c9c3bc">a hash of both public keys:</text>
+<text x="642" y="144" font-size="13" fill="#c9c3bc">other keys, other address</text>
+<line x1="544" y1="65" x2="626" y2="108" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<line x1="544" y1="177" x2="626" y2="134" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+</svg>

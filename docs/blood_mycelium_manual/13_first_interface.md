@@ -1,6 +1,6 @@
-# The Interface
+# hmycelium: the interface
 
-**With an interface every program on the machine can use the network, without knowing of it.** It works on Linux. The kernel lets only root make one, so there are two ways.
+**With an interface every app on the machine can use the network, without knowing of it.** It works on Linux. The kernel lets only root make one, so there are two ways.
 
 ## The node runs as root
 
@@ -43,7 +43,7 @@ sudo nft add rule inet myc in iifname myc0 drop
 
 The sender address of a packet can be trusted: the node drops each one whose address does not belong to the key that sealed it. So a rule may name addresses.
 
-## What programs notice
+## What apps notice
 
 - Packets are at most 1400 bytes (TCP negotiates MSS automatically); `traceroute` shows overlay hops.
 - Unreachable destinations return a standard error after 15 seconds while the node queries the mesh.

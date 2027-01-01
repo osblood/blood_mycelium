@@ -21,7 +21,16 @@ dependencies = []
 name         = "blood_mycelium_manual"
 path         = "docs/blood_mycelium_manual"
 display      = "Blood Mycelium Manual"
-description  = "End-user manual for blood_mycelium: quick start, interface, messages, OSchema diagrams, benchmarks, and troubleshooting."
+description  = "For who uses it: start, how edges and supernodes work, safety, speed, and what to do when it fails."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []
+
+[[content]]
+name         = "blood_mycelium_specs"
+path         = "docs/blood_mycelium_specs"
+display      = "Blood Mycelium: for who builds on it"
+description  = "Folders, methods, schemas, the library and the tests."
 status       = "ok"
 content_type = "hero_doc"
 dependencies = []

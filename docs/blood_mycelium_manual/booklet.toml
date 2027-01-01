@@ -1,7 +1,7 @@
 title    = "Blood Mycelium Manual"
-subtitle = "Encrypted IPv6 overlay network: quick start, interface, messages, RPC schemas, and operations"
+subtitle = "Your machines in one private network: how it works, how to use it, and how fast it is"
 author   = "Incubaid NV, Belgium"
-date     = "December 2026"
+date     = "January 2027"
 template = "clean-eu"
 formats  = ["pdf", "ebook"]
 tags     = ["blood", "blood-os", "mycelium", "network", "manual"]

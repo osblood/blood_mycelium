@@ -3,7 +3,7 @@
 **When all is well a packet passes two supernodes. When the straight way between those two is broken, or slow, it goes over one or two others.** So there are never more than four. Nobody has to set this up, and there is nothing to switch on.
 
 <!-- mdbooklet:image width="92%" align="center" caption="Two supernodes when all is well, and up to four when that is the only way, or the faster one" -->
-![Ways](svg/03_ways.svg)
+![Ways](svg/09_ways.svg)
 
 ## When a way is broken
 
@@ -46,7 +46,7 @@ hmycelium_supernode supernodes
 3  answers  knows our machines  210 ms over 1, 2 steps (straight is broken) 192.0.2.9:9660    brazil
 ```
 
-Times are there and back. A step is a link between two supernodes: three steps are four supernodes. Programs get the same as `over`, `steps`, `ms` and `straight_ms` from the method `supernode_list`.
+Times are there and back. A step is a link between two supernodes: three steps are four supernodes.
 
 ## Why nothing goes in circles
 

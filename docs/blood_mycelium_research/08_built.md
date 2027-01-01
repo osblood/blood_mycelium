@@ -19,7 +19,7 @@ make simulate-fast          # the same as root, with the relay in the kernel
 make test-iperf             # iperf3 over the interface, over one to four supernodes
 ```
 
-How to use them is in the manual, chapter *The network of supernodes*. They are Hero services as all others: methods with a schema, called through hero_router, and run by hero_proc.
+How to use them is in the manual, chapters *Start*, *Your machine: the edge* and *A supernode*. They are Hero services as all others: methods with a schema, called through hero_router, and run by hero_proc.
 
 ## What an edge does
 

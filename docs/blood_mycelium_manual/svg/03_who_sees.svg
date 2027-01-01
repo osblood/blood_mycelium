@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="What one and the same packet shows to who listens on the line, to a supernode, and to the other edge">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto-start-reverse"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto-start-reverse"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="400" fill="#0a0a0a"/>
+<text x="340" y="40" font-size="13" fill="#c9c3bc" text-anchor="middle">sent by, steps left</text>
+<text x="549" y="40" font-size="13" fill="#c9c3bc" text-anchor="middle">from edge, to edge</text>
+<text x="804" y="40" font-size="13" fill="#c9c3bc" text-anchor="middle">what you send</text>
+<text x="20" y="90" font-size="15" fill="#f4f1ee" font-weight="600">Who listens</text>
+<text x="20" y="112" font-size="13" fill="#c9c3bc">on the line</text>
+<rect x="250" y="60" width="180" height="70" fill="#2a2624"/>
+<text x="340" y="100" font-size="13" fill="#f4f1ee" text-anchor="middle">reads it</text>
+<rect x="434" y="60" width="230" height="70" fill="#ff4258"/>
+<text x="549" y="100" font-size="13" fill="#0a0a0a" text-anchor="middle" font-weight="600">sees only noise</text>
+<rect x="668" y="60" width="272" height="70" fill="#ff4258"/>
+<text x="804" y="100" font-size="13" fill="#0a0a0a" text-anchor="middle" font-weight="600">sees only noise</text>
+<text x="20" y="190" font-size="15" fill="#f4f1ee" font-weight="600">A supernode</text>
+<text x="20" y="212" font-size="13" fill="#c9c3bc">on the way</text>
+<rect x="250" y="160" width="180" height="70" fill="#2a2624"/>
+<text x="340" y="200" font-size="13" fill="#f4f1ee" text-anchor="middle">reads it</text>
+<rect x="434" y="160" width="230" height="70" fill="#2a2624"/>
+<text x="549" y="200" font-size="13" fill="#f4f1ee" text-anchor="middle">reads it</text>
+<rect x="668" y="160" width="272" height="70" fill="#ff4258"/>
+<text x="804" y="200" font-size="13" fill="#0a0a0a" text-anchor="middle" font-weight="600">sees only noise</text>
+<text x="20" y="290" font-size="15" fill="#f4f1ee" font-weight="600">The other edge</text>
+<text x="20" y="312" font-size="13" fill="#c9c3bc">the one it is for</text>
+<rect x="250" y="260" width="180" height="70" fill="#2a2624"/>
+<text x="340" y="300" font-size="13" fill="#f4f1ee" text-anchor="middle">reads it</text>
+<rect x="434" y="260" width="230" height="70" fill="#2a2624"/>
+<text x="549" y="300" font-size="13" fill="#f4f1ee" text-anchor="middle">reads it</text>
+<rect x="668" y="260" width="272" height="70" fill="#2a2624"/>
+<text x="804" y="300" font-size="13" fill="#f4f1ee" text-anchor="middle">reads it</text>
+<text x="20" y="370" font-size="13" fill="#c9c3bc">Red: closed for them. The IP addresses of the machines, and how much is sent, everybody on the line sees.</text>
+</svg>

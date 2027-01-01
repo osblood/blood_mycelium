@@ -1,4 +1,4 @@
-# Security
+# hmycelium: safety
 
 **What you send is sealed from end to end, and an address proves who sent it.** But this app is new, and nobody outside has reviewed it. Do not trust your life to it yet.
 
@@ -22,4 +22,4 @@ What this app does itself:
 - The secret key is a file for its owner only (mode 600). The command line proves with it that it may manage the node. All other callers are looked up by hero_router, and need to be an administrator.
 - What waits is limited, for each link and in all.
 
-With the interface, look at [your firewall](03_interface.md).
+With the interface, look at [your firewall](13_first_interface.md).

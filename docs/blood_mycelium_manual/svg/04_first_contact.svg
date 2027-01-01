@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="Edge A asks for the keys of B, checks that they give the address of B, makes fresh keys with B, and sends">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto-start-reverse"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto-start-reverse"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="560" fill="#0a0a0a"/>
+<rect x="40" y="20" width="180" height="40" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/>
+<text x="130" y="45" font-size="14" fill="#f4f1ee" text-anchor="middle" font-weight="600">Edge A</text>
+<line x1="130" y1="60" x2="130" y2="540" stroke="#3a3431" stroke-width="1.5" stroke-dasharray="3 5"/>
+<rect x="390" y="20" width="180" height="40" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="480" y="45" font-size="14" fill="#f4f1ee" text-anchor="middle" font-weight="600">Supernodes</text>
+<line x1="480" y1="60" x2="480" y2="540" stroke="#3a3431" stroke-width="1.5" stroke-dasharray="3 5"/>
+<rect x="740" y="20" width="180" height="40" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/>
+<text x="830" y="45" font-size="14" fill="#f4f1ee" text-anchor="middle" font-weight="600">Edge B</text>
+<line x1="830" y1="60" x2="830" y2="540" stroke="#3a3431" stroke-width="1.5" stroke-dasharray="3 5"/>
+<line x1="130" y1="106" x2="826" y2="106" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<rect x="342.227" y="80" width="275.545" height="20" fill="#0a0a0a"/>
+<text x="480" y="95" font-size="13" fill="#f4f1ee" text-anchor="middle">Who has the keys of this address?</text>
+<circle cx="130" cy="106" r="12" fill="#ff4258"/>
+<text x="130" y="111" font-size="14" fill="#0a0a0a" text-anchor="middle" font-weight="600">1</text>
+<line x1="830" y1="156" x2="134" y2="156" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<rect x="338.295" y="130" width="283.41" height="20" fill="#0a0a0a"/>
+<text x="480" y="145" font-size="13" fill="#f4f1ee" text-anchor="middle">I do. These are my two public keys</text>
+<circle cx="830" cy="156" r="12" fill="#ff4258"/>
+<text x="830" y="161" font-size="14" fill="#0a0a0a" text-anchor="middle" font-weight="600">2</text>
+<rect x="20" y="182" width="420" height="62" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/>
+<text x="32" y="207" font-size="14" fill="#f4f1ee" font-weight="600">A makes the address out of these keys</text>
+<text x="32" y="227" font-size="13" fill="#c9c3bc">Is it not the address of B? Then A stops</text>
+<line x1="130" y1="290" x2="826" y2="290" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="342.227" y="264" width="275.545" height="20" fill="#0a0a0a"/>
+<text x="480" y="279" font-size="13" fill="#f4f1ee" text-anchor="middle">A new key for today, sealed for B</text>
+<circle cx="130" cy="290" r="12" fill="#ff4258"/>
+<text x="130" y="295" font-size="14" fill="#0a0a0a" text-anchor="middle" font-weight="600">3</text>
+<line x1="830" y1="340" x2="134" y2="340" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="385.485" y="314" width="189.03" height="20" fill="#0a0a0a"/>
+<text x="480" y="329" font-size="13" fill="#f4f1ee" text-anchor="middle">And mine, sealed for A</text>
+<circle cx="830" cy="340" r="12" fill="#ff4258"/>
+<text x="830" y="345" font-size="14" fill="#0a0a0a" text-anchor="middle" font-weight="600">4</text>
+<rect x="260" y="366" width="440" height="62" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/>
+<text x="480" y="392.5" font-size="14" fill="#f4f1ee" text-anchor="middle" font-weight="600">Both now have the same secret</text>
+<text x="480" y="412.5" font-size="13" fill="#c9c3bc" text-anchor="middle">Nobody between them can make it</text>
+<line x1="130" y1="474" x2="826" y2="474" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="365.822" y="448" width="228.355" height="20" fill="#0a0a0a"/>
+<text x="480" y="463" font-size="13" fill="#f4f1ee" text-anchor="middle">Packets, each with a number</text>
+<circle cx="130" cy="474" r="12" fill="#ff4258"/>
+<text x="130" y="479" font-size="14" fill="#0a0a0a" text-anchor="middle" font-weight="600">5</text>
+<line x1="830" y1="520" x2="134" y2="520" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="369.755" y="494" width="220.49" height="20" fill="#0a0a0a"/>
+<text x="480" y="509" font-size="13" fill="#f4f1ee" text-anchor="middle">New keys every two minutes</text>
+<circle cx="830" cy="520" r="12" fill="#ff4258"/>
+<text x="830" y="525" font-size="14" fill="#0a0a0a" text-anchor="middle" font-weight="600">5</text>
+</svg>

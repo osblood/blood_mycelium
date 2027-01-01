@@ -1,9 +1,6 @@
-# How It Works
+# hmycelium: how it works
 
 **An address is made from a key, ways are told from neighbour to neighbour, and only the two ends can open a packet.**
-
-<!-- mdbooklet:image width="72%" align="center" caption="One task handles incoming links, TUN interface packets, local discovery, and timers behind a single state lock" -->
-![One task does all that comes in](svg/02_inside.svg)
 
 ## Address
 
@@ -24,7 +21,3 @@ When a packet cannot go on, that node tells the sender, sealed too. The sender o
 ## Messages
 
 A message is sent in parts of 1300 bytes. The other side confirms each part, and what is not confirmed is sent again. How many parts are under way grows as long as nothing is lost. At the end a hash of the whole is compared.
-
-## Inside the app
-
-One task does everything that comes over the links and from the interface. Who sends, does that at once on its own task. They share one state, behind one lock. More processor cores make it no faster today: see [Measured](09_measured.md).

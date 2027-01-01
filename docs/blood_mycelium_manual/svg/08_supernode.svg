@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" height="330" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="What a supernode does with one packet, in the kernel or in the app">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto-start-reverse"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto-start-reverse"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="330" fill="#0a0a0a"/>
+<rect x="20" y="20" width="227.75" height="24" fill="#ff4258"/>
+<text x="28" y="37" font-size="14" fill="#0a0a0a" font-weight="600">ONE PACKET IN A SUPERNODE</text>
+<rect x="20" y="64" width="168" height="102" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="32" y="89" font-size="14" fill="#f4f1ee" font-weight="600">1 Comes in</text>
+<text x="32" y="109" font-size="13" fill="#c9c3bc">of an edge, or of</text>
+<text x="32" y="128" font-size="13" fill="#c9c3bc">another supernode</text>
+<line x1="190" y1="115" x2="206" y2="115" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="208" y="64" width="168" height="102" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/>
+<text x="220" y="89" font-size="14" fill="#f4f1ee" font-weight="600">2 Cover off</text>
+<text x="220" y="109" font-size="13" fill="#c9c3bc">with the key of</text>
+<text x="220" y="128" font-size="13" fill="#c9c3bc">that line. Wrong?</text>
+<text x="220" y="147" font-size="13" fill="#c9c3bc">Thrown away</text>
+<line x1="378" y1="115" x2="394" y2="115" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="396" y="64" width="168" height="102" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="408" y="89" font-size="14" fill="#f4f1ee" font-weight="600">3 Where is B?</text>
+<text x="408" y="109" font-size="13" fill="#c9c3bc">in its own table</text>
+<text x="408" y="128" font-size="13" fill="#c9c3bc">of all edges</text>
+<line x1="566" y1="115" x2="582" y2="115" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="584" y="64" width="168" height="102" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="596" y="89" font-size="14" fill="#f4f1ee" font-weight="600">4 One step less</text>
+<text x="596" y="109" font-size="13" fill="#c9c3bc">at zero it is</text>
+<text x="596" y="128" font-size="13" fill="#c9c3bc">thrown away</text>
+<line x1="754" y1="115" x2="770" y2="115" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="772" y="64" width="168" height="102" rx="6" fill="#161413" stroke="#ff4258" stroke-width="1.5"/>
+<text x="784" y="89" font-size="14" fill="#f4f1ee" font-weight="600">5 New cover</text>
+<text x="784" y="109" font-size="13" fill="#c9c3bc">with the key of</text>
+<text x="784" y="128" font-size="13" fill="#c9c3bc">the next line,</text>
+<text x="784" y="147" font-size="13" fill="#c9c3bc">and out</text>
+<rect x="20" y="200" width="450" height="102" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="32" y="225" font-size="14" fill="#f4f1ee" font-weight="600">In the app</text>
+<text x="32" y="245" font-size="13" fill="#c9c3bc">works everywhere, needs no rights</text>
+<text x="32" y="264" font-size="13" fill="#c9c3bc">one thread</text>
+<text x="32" y="283" font-size="13" fill="#c9c3bc">takes many packets at once</text>
+<rect x="490" y="200" width="450" height="102" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="502" y="225" font-size="14" fill="#f4f1ee" font-weight="600">In the kernel of Linux (XDP)</text>
+<text x="502" y="245" font-size="13" fill="#c9c3bc">packets never reach the app</text>
+<text x="502" y="264" font-size="13" fill="#c9c3bc">needs root, and a card that can do it</text>
+<text x="502" y="283" font-size="13" fill="#c9c3bc">the same rules, tested side by side</text>
+</svg>

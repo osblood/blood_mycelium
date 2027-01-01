@@ -1,4 +1,4 @@
-# Measured
+# hmycelium: how fast it is
 
 **On one machine a node carries about 900 Mbit/s of TCP over TCP links — and over 2,000 Mbit/s over QUIC links — for ~3.5–4 seconds of processor time per GB.** The Rust app was measured beside it, in the same minutes.
 
@@ -67,15 +67,13 @@ On 30 December 2026, with an AMD Ryzen 7 7700 (8 cores), and `mycelium_server` 0
 
 - Other work ran on the machine: load 21 and 12 on 16 threads. About half an hour before, with less load, the near test gave 1,868 Mbit/s for blood (before a change that keeps less memory) and 150 for Rust. The test between root and a user, without cores of their own, gives up to 2,100 for blood. Between runs the numbers differ by a factor of two; the order did not change.
 - Sender and receiver are on one machine. With real network cards it was not measured.
-- Without a node, packets of 64 bytes are limited by the program that receives them. So "no node between" is no upper limit there.
+- Without a node, packets of 64 bytes are limited by the app that receives them. So "no node between" is no upper limit there.
 - We do not know why the Rust app needs so much processor time here. It may do better in other conditions.
-
-`make performance` does it again, in 12 minutes. All rounds, with lowest and highest, go to `target/performance_*.json`.
 
 <!-- mdbooklet:page-break -->
 ## Over QUIC
 
-The same boxes, with links over QUIC on 30 December 2026: median of three rounds. In "Rust to Blood" the Rust node sends. `python3 performance_test/run.py far 3 quic` measures it again.
+The same boxes, with links over QUIC on 30 December 2026: median of three rounds. In "Rust to Blood" the Rust node sends.
 
 <!-- mdbooklet:avoid-break-start -->
 | | Blood | Rust | Blood to Rust | Rust to Blood |

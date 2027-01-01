@@ -1,13 +1,13 @@
-![Blood Mycelium encrypted overlay network](../svg/01_network.svg)
+![Edges at home, in an office and in a data centre, with supernodes between them](../svg/01_network.svg)
 
 # Blood Mycelium Manual
 
-## Encrypted IPv6 overlay network — quick start, interface, messages, schemas, and operations
+## Your machines in one private network
 
-`hmycelium` joins machines in one encrypted IPv6 overlay network (`400::/7`), with an address cryptographically derived from each machine's key. This manual explains how to start a node in five minutes, attach a Linux TUN interface for any app, exchange end-to-end encrypted messages, inspect the RPC contract and OSchema diagrams, and troubleshoot links.
+Each machine gets an address for ever, and your apps use it as any other network. What they send is sealed on your machine, and only the other one can open it. This manual shows how to start, how it works, how fast it is, and what to do when it fails.
 
-[Quick Start](../02_start.md) · [The Interface](../03_interface.md) · [Messages](../04_messages.md) · [Security](../11_security.md) · [Troubleshooting](../12_when_it_fails.md)
+[Start](../02_start.md) · [How it works](../03_how_it_works.md) · [Safety](../07_safety.md) · [How fast it is](../08_measured.md) · [When it fails](../09_when_it_fails.md)
 
-Incubaid NV, Belgium · December 2026 · Apache License 2.0
+Incubaid NV, Belgium · January 2027 · Apache License 2.0
 
 Blood is made by Anomaly. We are not affiliated with them.
