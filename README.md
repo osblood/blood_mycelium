@@ -22,7 +22,7 @@ make release test-pair        # root and you, with interfaces; needs sudo
 make performance              # how fast it is, beside the Rust program; needs Podman
 ```
 
-It needs Blood 0.0.28 and OpenSSL 3. The interface works on Linux only.
+It needs Blood 0.0.29 and OpenSSL 3. The interface works on Linux only.
 
 The manual: [docs/blood_mycelium_manual](docs/blood_mycelium_manual/01_introduction.md).
 
