@@ -26,6 +26,15 @@ status       = "ok"
 content_type = "hero_doc"
 dependencies = []
 
+[[content]]
+name         = "blood_mycelium_research"
+path         = "docs/blood_mycelium_research"
+display      = "Supernodes: Research"
+description  = "Research and prototype: how a million edges find each other over thousands of supernodes, and forwarding in the kernel."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []
+
 [[services]]
 name = "blood_mycelium"
 path = "services/blood_mycelium"

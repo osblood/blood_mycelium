@@ -18,18 +18,18 @@ pub shareable extern service Wires {
     priv fn dialed(fd: i32) -> i32 = "mycelium_dialed"
     priv fn send(fd: i32, bytes: [u8]) -> i64 = "mycelium_send"
     priv fn recv(fd: i32, mut out: [u8]) -> i64 = "mycelium_recv"
-    priv fn shut(fd: i32) = "mycelium_shut"
+    pub fn shut(fd: i32) = "mycelium_shut"
     // Waiting for all of them.
-    priv fn poll_new() -> i32 = "mycelium_poll_new"
-    priv fn watch(poll: i32, fd: i32, token: u64, edge: i32) -> i32 = "mycelium_watch"
-    priv fn wait(poll: i32, mut out: [u8], ms: i32) -> i32 = "mycelium_wait"
+    pub fn poll_new() -> i32 = "mycelium_poll_new"
+    pub fn watch(poll: i32, fd: i32, token: u64, edge: i32) -> i32 = "mycelium_watch"
+    pub fn wait(poll: i32, mut out: [u8], ms: i32) -> i32 = "mycelium_wait"
     priv fn bell() -> i32 = "mycelium_bell"
     priv fn ring(fd: i32) = "mycelium_ring"
     priv fn quiet(fd: i32) = "mycelium_quiet"
     // Calls on the own network.
-    priv fn ear(port: i32) -> i32 = "mycelium_ear"
-    priv fn call(fd: i32, port: i32, bytes: [u8]) -> i32 = "mycelium_call"
-    priv fn hear(fd: i32, mut out: [u8], mut from: [u8], mut scope: [u8]) -> i32 = "mycelium_hear"
+    pub fn ear(port: i32) -> i32 = "mycelium_ear"
+    pub fn call(fd: i32, port: i32, bytes: [u8]) -> i32 = "mycelium_call"
+    pub fn hear(fd: i32, mut out: [u8], mut from: [u8], mut scope: [u8]) -> i32 = "mycelium_hear"
     // Links over QUIC: see quic.c.
     priv fn quic_open(port: i32, seed: [u8], name: [u8]) -> i64 = "mycelium_quic_open"
     priv fn quic_close(h: i64) = "mycelium_quic_close"
@@ -42,15 +42,15 @@ pub shareable extern service Wires {
     priv fn quic_take(h: i64, mut out: [u8]) -> i64 = "mycelium_quic_take"
     priv fn quic_flush(h: i64) = "mycelium_quic_flush"
     // The TUN interface.
-    priv fn tun_open(name: [u8]) -> i32 = "mycelium_tun_open"
-    priv fn tun_set(name: [u8], address: [u8], net: [u8], bits: i32, mtu: i32) -> i32 = "mycelium_tun_set"
-    priv fn tun_other(name: [u8], net: [u8], bits: i32, mut out: [u8]) -> i32 = "mycelium_tun_other"
+    pub fn tun_open(name: [u8]) -> i32 = "mycelium_tun_open"
+    pub fn tun_set(name: [u8], address: [u8], net: [u8], bits: i32, mtu: i32) -> i32 = "mycelium_tun_set"
+    pub fn tun_other(name: [u8], net: [u8], bits: i32, mut out: [u8]) -> i32 = "mycelium_tun_other"
     priv fn tun_is(name: [u8], address: [u8]) -> i32 = "mycelium_tun_is"
     priv fn tun_keep(name: [u8], user: [u8]) -> i32 = "mycelium_tun_keep"
     priv fn tun_drop(name: [u8]) -> i32 = "mycelium_tun_drop"
     priv fn tun_pair(mut out: [u8]) -> i32 = "mycelium_tun_pair"
-    priv fn tun_read(fd: i32, mut out: [u8]) -> i64 = "mycelium_tun_read"
-    priv fn tun_write(fd: i32, packet: [u8]) -> i64 = "mycelium_tun_write"
+    pub fn tun_read(fd: i32, mut out: [u8]) -> i64 = "mycelium_tun_read"
+    pub fn tun_write(fd: i32, packet: [u8]) -> i64 = "mycelium_tun_write"
 }
 
 /// The public key that belongs to a secret one.

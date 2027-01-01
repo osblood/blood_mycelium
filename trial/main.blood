@@ -1,0 +1,198 @@
+/// trial same [PACKETS]    needs root: the same packets to both relays, right ones and wrong ones
+/// trial table             needs root: a million homes in the kernel, and 200,000 of them asked for
+/// trial many              one supernode with 4,000 others
+/// trial rows [N]          N signed rows from another supernode
+namespace trial
+
+priv fn say(t: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$t\n")) catch { std.sys.IoError { .. } => () } }
+pub fn main() -> u8 {
+    provide { std.sys.Host, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp } {
+        let args = std.os.args()
+        let n = if args.len() > 1 { node_program.number_in(args[1], 100000000) ?? 0 } else { 0 }
+        match if args.is_empty() { "" } else { args[0] } {
+            "same" => same(if n == 0 { 200000 } else { n }),
+            "table" => table(),
+            "many" => many(),
+            "rows" => rows(if n == 0 { 100000 } else { n }),
+            _ => { say("trial same|table|many|rows"); 2 },
+        }
+    }
+}
+priv const ME: u32 = 7
+priv fn sip() -> std.crypto.SipKey { std.crypto.SipKey.from_bytes([5u8; 16]) }
+priv fn place(net: u64, n: u64) -> fast_relay.Endpoint { fast_relay.Endpoint { lo: 0xffff00000000 | 0x0a000000 | net << 16 | n & 0xffff, port: 9660 } }
+priv fn some(mut r: std.rand.Rng) -> edge_seal.Address { edge_seal.Address { hi: r.next() >> 7 | 3 << 57, lo: r.next() } }
+priv fn key(mut r: std.rand.Rng) -> fast_relay.TagKey { fast_relay.TagKey { a: r.next(), b: r.next() | 1 } }
+/// Ethernet, IPv4 and UDP around it, as it comes from a cable.
+priv fn framed(from: fast_relay.Endpoint, body: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes([2u8, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2])
+    b.push_u16_be(0x0800)
+    b.push_u32_be(0x45000000 | (body.len + 28).to_u32())
+    b.push_u32_be(0)
+    b.push_u32_be(0x40110000)
+    b.push_u32_be((from.lo & 0xffffffff).to_u32())
+    b.push_u32_be(0x7f000001)
+    b.push_u16_be(from.port)
+    b.push_u16_be(9660)
+    b.push_u16_be((body.len + 8).to_u16())
+    b.push_u16_be(0)
+    b.push_bytes(body)
+    std.bytes.Bytes.into_vec(move b)
+}
+priv fn same(count: u64) -> u8 needs { std.sys.Stdio, fast_relay.Kernel } {
+    let (r, relay) = (std.rand.seeded(1), fast_relay.relay_of(ME, sip()))
+    relay.tells = true
+    let k = fast_relay.kernel_open([9u8; 16], ME, 9660)
+    if k < 0 { say("the kernel does not take it ($k)"); return 1 }
+    let (edges, hops, supers): (Vec<edge_seal.Address>, Vec<fast_relay.Hop>, Vec<fast_relay.Hop>) = ([], [], [])
+    for i in 0..300 { edges.push(some(mut r)); hops.push(fast_relay.Hop { at: place(1, i + 1), ours: key(mut r), theirs: key(mut r) }) }
+    for i in 0..50 { supers.push(fast_relay.Hop { at: place(2, i + 1), ours: key(mut r), theirs: key(mut r) }) }
+    let (passed, dropped, up, other): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for n in 0..count {
+        // The tables change all the time, as in a network where edges move.
+        if n < 300 || n % 7 == 0 {
+            let e = r.below(300)
+            match r.below(6) {
+                0 => relay.drop_home(edges[e]),
+                1 => relay.drop_near(edges[e]),
+                2 => relay.set_home(edges[e], ME),
+                3 => { hops[e].ours = key(mut r); relay.set_near(edges[e], hops[e]) },
+                4 => relay.set_near(edges[e], hops[e]),
+                _ => relay.set_home(edges[e], r.below(50).to_u32()),
+            }
+            let s = r.below(50)
+            if s.to_u32() != ME { if r.below(10) == 0 { relay.drop_super(s.to_u32()) } else { relay.set_super(s.to_u32(), supers[s]) } }
+            if relay.to_kernel(k) != 0 { say("WRONG: the kernel did not take a change"); return 1 }
+        }
+        let (e, s, by_edge) = (r.below(300), r.below(50), r.below(2) == 0)
+        let hop = if by_edge { hops[e] } else { supers[s] }
+        let m = fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, hops: r.below(6).to_u8(), from: if by_edge { fast_relay.EDGE } else { s.to_u32() }, dst: if r.below(20) == 0 { some(mut r) } else { edges[r.below(300)] }, src: edges[e] }, hop.ours, Vec.filled(r.below(200), 7u8))
+        let from = hop.at
+        if r.below(10) == 0 { let at = 2 + r.below(46); m[at] ^= 1 << r.below(8).to_u8() }
+        if r.below(20) == 0 { from.port = 1234 }
+        let (what, frame) = fast_relay.kernel_try(k, framed(from, m), 2)
+        let want = relay.pass(from, mut m)
+        match what {
+            1 => { if want is .Some(_) { say("WRONG: packet $n: only the kernel drops it"); return 1 }; dropped += 1 },
+            // It is not sure, and the program has the last word. It may not do that with one that it could send.
+            2 => { if want is .Some(_) { say("WRONG: packet $n: the kernel could have sent it"); return 1 }; up += 1 },
+            3 | 4 => {
+                let .Some(to) = want else { say("WRONG: packet $n: only the kernel sends it"); return 1 }
+                if frame.slice(42, frame.len()) != m { say("WRONG: packet $n: another head"); return 1 }
+                if std.bytes.load_u32_be(frame, 30).to_u64() != to.lo & 0xffffffff || std.bytes.load_u16_be(frame, 36) != to.port { say("WRONG: packet $n: to another one"); return 1 }
+                let sum: u64 = 0
+                for i in 0..10 { sum += std.bytes.load_u16_be(frame, 14 + 2 * i).to_u64() }
+                if (sum & 0xffff) + (sum >> 16) != 0xffff { say("WRONG: packet $n: a false sum in its head"); return 1 }
+                passed += 1
+            },
+            _ => { other += 1 },
+        }
+    }
+    fast_relay.kernel_close(k)
+    say("$count packets, both the same: passed on $passed, dropped $dropped, left to the program $up, something else $other")
+    if passed == 0 || dropped == 0 || other != 0 { 1 } else { 0 }
+}
+priv fn table() -> u8 needs { std.sys.Stdio, fast_relay.Kernel, node_program.Udp } {
+    let (r, relay) = (std.rand.seeded(2), fast_relay.relay_of(ME, sip()))
+    relay.tells = true
+    let k = fast_relay.kernel_open([9u8; 16], ME, 9660)
+    if k < 0 { say("the kernel does not take it ($k)"); return 1 }
+    let (edges, hop): (Vec<edge_seal.Address>, fast_relay.Hop) = ([], fast_relay.Hop { at: place(0, 1), ours: key(mut r), theirs: key(mut r) })
+    for _ in 0..1000000 { edges.push(some(mut r)) }
+    let t = node_program.Udp.us()
+    for i in 0..1000000 { relay.set_home(edges[i], (i % 4000).to_u32()) }
+    let mid = node_program.Udp.us()
+    let bad = relay.to_kernel(k)
+    let end = node_program.Udp.us()
+    for s in 0..4000 { relay.set_super(s.to_u32(), hop) }
+    relay.set_near(edges[0], hop)
+    let _ = relay.to_kernel(k)
+    say("a million homes: in the program ${(mid - t) / 1000} ms, in the kernel ${(end - mid) / 1000} ms, not taken $bad")
+    // Each of these has to be found again, also those that are in the second table.
+    let wrong: u64 = 0
+    for i in 1..200001 {
+        let m = fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, hops: 4, from: fast_relay.EDGE, dst: edges[i * 4], src: edges[0] }, hop.ours, [1u8; 8])
+        let (what, _) = fast_relay.kernel_try(k, framed(hop.at, m), 2)
+        if what != 3 { wrong += 1 }
+    }
+    let c = fast_relay.kernel_counts(k)
+    say("200000 of them asked for in the kernel: ${c.relayed} sent on, not found ${c.no_edge}, something else $wrong")
+    if wrong > 0 { return 1 }
+    fast_relay.kernel_close(k)
+    if bad == 0 { 0 } else { 1 }
+}
+priv fn who(kind: u8, n: u64) -> edge_seal.Identity needs { edge_seal.Crypto } { let s: Vec<u8> = Vec.filled(32, kind); std.bytes.store_u64_le_slice(mut s, 0, n); edge_seal.identity_of(s) ?? who(kind, n + 1) }
+priv fn known(n: u64, me: edge_seal.Identity) -> supernode_net.Known { supernode_net.Known { number: n.to_u32(), public: me.public.clone(), at: place(2, n) } }
+/// Brings what each wrote to the other, until nothing is left.
+priv fn exchange(mut a: supernode_net.Super, mut others: Vec<supernode_net.Super>) needs { edge_seal.Crypto } {
+    for _ in 0..12 {
+        for o in std.mem.take(mut a.out) { let i = o.to.lo & 0xffff; if i > 0 && i <= others.len() { others[i - 1].hear(place(2, 0), o.bytes.clone()) } }
+        for i in 0..others.len() { for o in std.mem.take(mut others[i].out) { a.hear(place(2, i + 1), o.bytes.clone()) } }
+        if a.out.is_empty() { return () }
+    }
+}
+priv fn many() -> u8 needs { std.sys.Stdio, edge_seal.Crypto, node_program.Udp } {
+    let (wall, now, me) = (1800000000000000000i64, 1000i64, who(3, 0))
+    let (a, list, others): (supernode_net.Super, Vec<supernode_net.Known>, Vec<supernode_net.Super>) = (supernode_net.super_of(me, 0, sip(), wall, now), [], [])
+    for n in 1..4001 {
+        let i = who(3, n * 10)
+        list.push(known(n, i))
+        let o = supernode_net.super_of(i, n.to_u32(), sip(), wall, now)
+        o.set_known([known(0, me)])
+        others.push(move o)
+    }
+    a.set_known(list)
+    let t = node_program.Udp.us()
+    a.tick()
+    exchange(mut a, mut others)
+    let up = node_program.Udp.us()
+    for _ in 0..3 { a.now += 100; a.tick(); for i in 0..others.len() { others[i].now += 100; others[i].tick() }; exchange(mut a, mut others) }
+    say("links with ${a.links()} of 4000 others, made in ${(up - t) / 1000} ms (the work of both sides)")
+    if a.links() != 4000 { return 1 }
+    // One edge comes. All others have to know it.
+    let e = supernode_net.edge_of(who(4, 1), sip())
+    e.wall = wall
+    e.now = a.now
+    e.us = a.now * 1000
+    e.set_known([known(0, me)])
+    a.counts = supernode_net.SuperCounts {}
+    for round in 0..8 {
+        e.now += 50
+        e.us = e.now * 1000
+        if round % 2 == 0 { e.tick() }
+        for o in std.mem.take(mut e.out) { a.hear(place(1, 1), o.bytes.clone()) }
+        let keep: Vec<supernode_net.Out> = []
+        for o in std.mem.take(mut a.out) { if o.to == place(1, 1) { e.hear(place(2, 0), o.bytes) } else { keep.push(o.clone()) } }
+        a.out = keep
+        if a.version > 0 { break }
+    }
+    let t = node_program.Udp.us()
+    a.now += 100
+    a.tick()
+    let told = node_program.Udp.us()
+    let (n, bytes) = (a.counts.rows_out, a.counts.control_bytes)
+    exchange(mut a, mut others)
+    let know: u64 = 0
+    for o in others { if o.relay.home_of(e.address()) is .Some(h) && h == 0 { know += 1 } }
+    say("one edge came: told to $n others in ${told - t} us or less, $bytes bytes; $know of 4000 know it, all confirmed ${a.all_told()}")
+    let t = node_program.Udp.us()
+    for _ in 0..100 { a.now += 1; a.tick() }
+    say("one tick with 4000 links: ${(node_program.Udp.us() - t) / 100} us, ten of them each second")
+    if know == 4000 && a.all_told() { 0 } else { 1 }
+}
+/// Another supernode with many edges tells them to one that knows nothing.
+priv fn rows(count: u64) -> u8 needs { std.sys.Stdio, edge_seal.Crypto, node_program.Udp } {
+    let (wall, now, ia, ib) = (1800000000000000000i64, 1000i64, who(3, 1), who(3, 2))
+    let (a, b) = (supernode_net.super_of(ia, 0, sip(), wall, now), supernode_net.super_of(ib, 1, sip(), wall, now))
+    a.set_known([known(1, ib)])
+    for n in 0..count { if supernode_net.sign_row(who(4, n * 10), 1, wall.to_u64() + n) is .Some(r) { b.adopt(r) } }
+    b.set_known([known(0, ia)])
+    let (others, t): (Vec<supernode_net.Super>, i64) = ([move b], node_program.Udp.us())
+    a.tick()
+    let rounds: u64 = 0
+    while a.relay.edges() < count && rounds < 100000 { rounds += 1; exchange(mut a, mut others); a.now += 1; others[0].now += 1; if rounds % 100 == 1 { a.tick(); others[0].tick() } }
+    let us = node_program.Udp.us() - t
+    say("$count signed rows taken in ${us / 1000} ms: ${count.to_i64() * 1000000 / std.num.max(us, 1)} each second, false ones ${a.counts.rows_bad}")
+    if a.relay.edges() == count { 0 } else { 1 }
+}

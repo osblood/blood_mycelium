@@ -1,0 +1,9 @@
+/// The network itself: what an edge does, what a supernode does, and how supernodes tell each other where edges are.
+/// Without sockets and clocks: bytes and times come in, bytes go out. So thousands of them run in one test.
+Package {
+    name: "supernode_net"
+    deps: [
+        Dep { name: "edge_seal", source: .Path { path: "../edge_seal" }, allow_ffi: true },
+        Dep { name: "fast_relay", source: .Path { path: "../fast_relay" }, allow_ffi: true },
+    ]
+}

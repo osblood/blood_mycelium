@@ -1,0 +1,90 @@
+/// Who a node is. All comes from one secret of 32 bytes: a key to sign with, a key to agree on secrets with, and from both the address.
+namespace edge_seal
+
+pub shareable extern service Crypto {
+    priv fn x_public(seed: [u8], mut out: [u8]) -> i32 = "edge_x_public"
+    priv fn x_shared(seed: [u8], key: [u8], mut out: [u8]) -> i32 = "edge_x_shared"
+    priv fn sign_public(seed: [u8], mut out: [u8]) -> i32 = "edge_sign_public"
+    priv fn sign(seed: [u8], text: [u8], mut out: [u8]) -> i32 = "edge_sign"
+    priv fn verify(key: [u8], text: [u8], sig: [u8]) -> i32 = "edge_verify"
+    priv fn sha(a: [u8], b: [u8], mut out: [u8]) -> i32 = "edge_sha"
+    priv fn hmac(key: [u8], text: [u8], mut out: [u8]) -> i32 = "edge_hmac"
+    priv fn cipher(key: [u8], seals: i32) -> i64 = "edge_cipher"
+    priv fn cipher_end(h: i64) = "edge_cipher_end"
+    priv fn seal(h: i64, n: u64, head: [u8], text: [u8], mut out: [u8]) -> i32 = "edge_seal"
+    priv fn open(h: i64, n: u64, head: [u8], sealed: [u8], mut out: [u8]) -> i32 = "edge_open"
+    priv fn random(mut out: [u8]) -> i32 = "edge_random"
+}
+
+pub const KEY: u64 = 32
+pub const SIGNATURE: u64 = 64
+/// The bytes of the two public keys of a node, one after the other.
+pub const PUBLIC: u64 = 64
+
+/// Where a node is reached, for ever: 121 bits of it come from its keys, and they are in `600::/7`. The old network has `400::/7`, so both can be on one machine.
+@derive(std.Copy, std.Eq, std.Hash) pub struct Address { pub hi: u64 = 0, pub lo: u64 = 0 }
+/// An address can be made by anybody, so tables are hashed with a secret.
+impl std.SipHash for Address {
+    fn sip_hash(x: Address, key: std.crypto.SipKey) -> u64 {
+        let b: [u8; 16] = [0u8; 16]
+        std.bytes.store_u64_le_slice(mut b, 0, x.hi)
+        std.bytes.store_u64_le_slice(mut b, 8, x.lo)
+        key.hash13(b)
+    }
+}
+pub fn address_at(b: [u8], at: u64) -> Address { Address { hi: std.bytes.load_u64_be(b, at), lo: std.bytes.load_u64_be(b, at + 8) } }
+pub fn Address.put(a: Address, mut out: std.bytes.Bytes) { out.push_u64_be(a.hi); out.push_u64_be(a.lo) }
+pub fn Address.text(a: Address) -> str { std.sys.Ipv6Addr { hi: a.hi, lo: a.lo }.text() }
+pub fn Address.is_ours(a: Address) -> bool { a.hi >> 57 == 3 }
+pub fn Address.is_below(a: Address, b: Address) -> bool { a.hi < b.hi || a.hi == b.hi && a.lo < b.lo }
+
+/// What everybody may know of a node. `sign` proves what it says to all, `agree` makes secrets with one.
+pub struct Public { pub sign: Vec<u8>, pub agree: Vec<u8>, pub address: Address }
+/// The address belongs to both keys together: nobody can take one of them and add another.
+pub fn public_at(b: [u8], at: u64) -> Option<Public> {
+    if b.len < at + PUBLIC { return .None }
+    let both = b[at..at + PUBLIC].to_vec()
+    let h = std.hash.blake3_derive_key("hmycelium 2027 address of a node", both)
+    let a = address_at(h, 0)
+    .Some(Public { sign: both.slice(0, KEY), agree: both.slice(KEY, PUBLIC), address: Address { hi: a.hi & 0x01ffffffffffffff | 3 << 57, lo: a.lo } })
+}
+pub fn Public.put(p: Public, mut out: std.bytes.Bytes) { out.push_bytes(p.sign); out.push_bytes(p.agree) }
+pub fn Public.text(p: Public) -> str { let b = std.bytes.Bytes.with_capacity(PUBLIC); p.put(mut b); std.enc.hex_str(b.view_of()) }
+pub fn public_in(text: str) -> Option<Public> {
+    let .Ok(b) = try std.enc.hex_decode_vec(text) else { return .None }
+    if b.len() == PUBLIC { public_at(b, 0) } else { .None }
+}
+
+/// The node itself. The secrets stay in here.
+pub struct Identity { pub public: Public, priv sign: Vec<u8>, priv agree: Vec<u8> }
+pub fn identity_of(secret: [u8]) -> Option<Identity> needs { Crypto } {
+    if secret.len != KEY { return .None }
+    let sign = std.hash.blake3_derive_key("hmycelium 2027 key to sign", secret).to_vec()
+    let agree = std.hash.blake3_derive_key("hmycelium 2027 key to agree", secret).to_vec()
+    let (a, b): (Vec<u8>, Vec<u8>) = (Vec.filled(KEY, 0u8), Vec.filled(KEY, 0u8))
+    if Crypto.sign_public(sign, mut a) != 0 || Crypto.x_public(agree, mut b) != 0 { return .None }
+    let both = std.bytes.Bytes.with_capacity(PUBLIC)
+    both.push_bytes(a)
+    both.push_bytes(b)
+    let .Some(public) = public_at(both.view_of(), 0) else { return .None }
+    .Some(Identity { public, sign, agree })
+}
+pub fn random(n: u64) -> Option<Vec<u8>> needs { Crypto } {
+    let out: Vec<u8> = Vec.filled(n, 0u8)
+    if Crypto.random(mut out) == 0 { .Some(out) } else { .None }
+}
+
+/// `what` says what kind of text it is, so that a signature under one thing is never good under another.
+priv fn with_kind(what: str, text: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(text.len + what.len() + 20)
+    b.push_str("hmycelium 2027 ")
+    b.push_str(what)
+    b.push_byte(0)
+    b.push_bytes(text)
+    std.bytes.Bytes.into_vec(move b)
+}
+pub fn Identity.signed(me: Identity, what: str, text: [u8]) -> Option<Vec<u8>> needs { Crypto } {
+    let out: Vec<u8> = Vec.filled(SIGNATURE, 0u8)
+    if Crypto.sign(me.sign, with_kind(what, text), mut out) == 0 { .Some(out) } else { .None }
+}
+pub fn Public.has_signed(p: Public, what: str, text: [u8], sig: [u8]) -> bool needs { Crypto } { sig.len == SIGNATURE && Crypto.verify(p.sign, with_kind(what, text), sig) == 0 }

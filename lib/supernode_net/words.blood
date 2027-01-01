@@ -1,0 +1,44 @@
+/// What goes over a sealed link, and the one thing that is signed: "I am at supernode N", by the edge itself.
+namespace supernode_net
+
+pub const MILLI: i64 = 1000000
+priv const DAY: i64 = 86400000 * MILLI
+/// A row counts for a day. An edge signs it again long before that.
+pub const ROW_FOR: i64 = DAY
+pub const SIGN_AGAIN: i64 = 21600000
+/// So far may the clock of an edge be ahead.
+pub const AHEAD: i64 = 600000 * MILLI
+pub const ROW: u64 = 140
+
+// The first byte of a text on a link.
+priv const PING: u8 = 1
+priv const PONG: u8 = 2
+priv const HERE: u8 = 3
+priv const BEAT: u8 = 4
+priv const ROWS: u8 = 5
+priv const GOT: u8 = 6
+priv const LEAVE: u8 = 7
+
+pub struct Out { pub to: fast_relay.Endpoint, pub bytes: Vec<u8> }
+
+/// Somebody that is a supernode. Until the ledger has this list it stands in a file.
+pub struct Known { pub number: u32, pub public: edge_seal.Public, pub at: fast_relay.Endpoint, pub area: str = "" }
+
+/// Where an edge is. `counter` is the time in nanoseconds at which it said so: the highest one counts.
+pub struct Row { pub who: edge_seal.Public, pub home: u32, pub counter: u64, pub sig: Vec<u8> = [] }
+priv fn Row.text(r: Row) -> Vec<u8> { let b = std.bytes.Bytes.with_capacity(ROW); r.who.put(mut b); b.push_u32_be(r.home); b.push_u64_be(r.counter); std.bytes.Bytes.into_vec(move b) }
+pub fn sign_row(me: edge_seal.Identity, home: u32, counter: u64) -> Option<Row> needs { edge_seal.Crypto } {
+    let r = Row { who: me.public.clone(), home, counter }
+    let .Some(sig) = me.signed("row", r.text()) else { return .None }
+    r.sig = sig
+    .Some(r)
+}
+pub fn Row.bytes(r: Row) -> Vec<u8> { let b = r.text(); for x in r.sig { b.push(x) }; b }
+pub fn row_at(b: [u8], at: u64) -> Option<Row> {
+    if b.len < at + ROW { return .None }
+    let .Some(who) = edge_seal.public_at(b, at) else { return .None }
+    .Some(Row { who, home: std.bytes.load_u32_be(b, at + 64), counter: std.bytes.load_u64_be(b, at + 68), sig: b[at + 76..at + ROW].to_vec() })
+}
+pub fn Row.is_signed(r: Row) -> bool needs { edge_seal.Crypto } { r.who.has_signed("row", r.text(), r.sig) }
+/// Whether it is of a time that counts.
+pub fn is_timely(counter: u64, wall: i64) -> bool { let w = std.num.max(wall, 0).to_u64(); counter <= w + AHEAD.to_u64() && counter + ROW_FOR.to_u64() > w }

@@ -1,0 +1,280 @@
+/// All that two nodes need to talk sealed: who begins, when keys are made again, and which numbers were there already.
+/// The rules are those of WireGuard. Times are milliseconds of a clock that never goes back; `wall` is nanoseconds of the real one.
+namespace edge_seal
+
+// The first byte of a message.
+pub const FIRST: u8 = 1
+pub const SECOND: u8 = 2
+pub const DATA: u8 = 3
+pub const FIRST_BYTES: u64 = 144
+pub const SECOND_BYTES: u64 = 60
+/// The key to sign of who begins, when it began, and the number that it gave the keys.
+priv const FIRST_TEXT: u64 = 44
+/// What a sealed message is longer than its text.
+pub const MORE: u64 = 32
+priv const DATA_HEAD: u64 = 16
+/// Who began makes new keys after this, and nobody uses keys that are older than the second.
+pub const AGAIN_AFTER: i64 = 120000
+pub const KEYS_FOR: i64 = 180000
+priv const TRY_EVERY: i64 = 1000
+priv const TRIES: u64 = 20
+/// So many packets wait for the keys.
+priv const WAITING: u64 = 32
+priv const WORDS: u64 = 32
+
+/// What the seal is for. Keys for one thing are never good for the other.
+@derive(std.Copy)
+pub enum Use { Edges, Link }
+/// Both addresses are under the handshake, with what it is for.
+priv fn prologue(u: Use, from: Address, to: Address) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(64)
+    b.push_str(match u { .Edges => "hmycelium 2027 edges", .Link => "hmycelium 2027 link" })
+    from.put(mut b)
+    to.put(mut b)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Which numbers came already. One that is far behind the highest is taken for one that did.
+pub struct Seen { priv top: u64 = 0, priv any: bool = false, priv bits: Vec<u64> = Vec.filled(WORDS, 0u64) }
+pub fn Seen.is_new(s: Seen, n: u64) -> bool {
+    if !s.any || n > s.top { return true }
+    s.top - n < (WORDS - 1) * 64 && s.bits[n / 64 % WORDS] >> n % 64 & 1 == 0
+}
+/// Only after the message proved to be right, or anybody could shut others out.
+pub fn Seen.add(mut s: Seen, n: u64) {
+    if !s.any || n > s.top {
+        let (was, now) = (s.top / 64, n / 64)
+        if now - was >= WORDS { for i in 0..WORDS { s.bits[i] = 0 } } else { for w in was + 1..now + 1 { s.bits[w % WORDS] = 0 } }
+        s.top = n
+        s.any = true
+    }
+    s.bits[n / 64 % WORDS] |= 1 << n % 64
+}
+
+priv struct Session { ours: u32, theirs: u32, out: i64, in_: i64, n: u64 = 0, seen: Seen = Seen {}, since: i64, began: bool }
+priv fn Session.end(s: Session) needs { Crypto } { Crypto.cipher_end(s.out); Crypto.cipher_end(s.in_) }
+priv struct Started { begun: Begun, ours: u32, since: i64, message: Vec<u8> }
+
+/// One other node, and how we stand with it. End it with `close`.
+pub struct Talk {
+    pub them: Public, priv use_: Use, priv me: Address,
+    /// The keys in use, those before, and new ones that the other has not used yet. Each is one or none: in a list they can be changed where they are.
+    priv now_: Vec<Session> = [], priv before: Vec<Session> = [], priv next: Vec<Session> = [],
+    priv started: Option<Started> = .None, priv tries: u64 = 0, priv stamp: u64 = 0, priv stamp_in: u64 = 0, priv tried: i64 = 0,
+    priv waiting: Vec<Vec<u8>> = [],
+    /// When something right came from it last, and when something went to it. 0: never.
+    pub heard: i64 = 0, pub sent: i64 = 0,
+    /// Counts up with each new pair of keys.
+    pub turn: u64 = 0,
+}
+pub fn talk_with(me: Identity, them: Public, move u: Use) -> Talk { Talk { them: them.clone(), use_: u, me: me.public.address } }
+
+/// What came of a message. `send` goes back to the other one.
+pub enum Heard {
+    /// It was not right, or came already. Nothing changed.
+    No,
+    Yes { send: Vec<Vec<u8>> },
+    Text { text: Vec<u8>, send: Vec<Vec<u8>> },
+}
+
+priv fn fresh_number(t: Talk) -> u32 needs { Crypto } {
+    loop () {
+        let n = std.bytes.load_u32_be(random(4) ?? [0u8, 0, 0, 0], 0)
+        let taken = false
+        for s in t.now_ { if s.ours == n { taken = true } }
+        for s in t.before { if s.ours == n { taken = true } }
+        for s in t.next { if s.ours == n { taken = true } }
+        if !taken { return n }
+        continue()
+    }
+}
+priv fn session(k: Agreed, began: bool, ours: u32, theirs: u32, now: i64) -> Option<Session> needs { Crypto } {
+    let (out, in_) = if began { (Crypto.cipher(k.first, 1), Crypto.cipher(k.second, 0)) } else { (Crypto.cipher(k.second, 1), Crypto.cipher(k.first, 0)) }
+    if out == 0 || in_ == 0 { Crypto.cipher_end(out); Crypto.cipher_end(in_); return .None }
+    .Some(Session { ours, theirs, out, in_, since: now, began })
+}
+priv fn drop_it(mut s: Vec<Session>) needs { Crypto } { for x in s { x.end() }; s.clear() }
+/// The secrets go, and so does what waits.
+pub fn Talk.close(mut t: Talk) needs { Crypto } {
+    drop_it(mut t.now_)
+    drop_it(mut t.before)
+    drop_it(mut t.next)
+    t.started = .None
+    t.waiting.clear()
+}
+/// Whether texts can go to it at once.
+pub fn Talk.is_up(t: Talk, now: i64) -> bool { !t.now_.is_empty() && now - t.now_[0].since < KEYS_FOR }
+pub fn Talk.is_trying(t: Talk) -> bool { t.started is .Some(_) }
+
+/// Begins a handshake, or begins it again. Nothing when it is too soon.
+pub fn Talk.begin(mut t: Talk, me: Identity, wall: i64, now: i64) -> Option<Vec<u8>> needs { Crypto } {
+    if t.tried != 0 && now - t.tried < TRY_EVERY { return .None }
+    let .Some(fresh) = random(KEY) else { return .None }
+    let ours = fresh_number(t)
+    let text = std.bytes.Bytes.with_capacity(FIRST_TEXT)
+    text.push_bytes(me.public.sign)
+    // Each one is later than the one before, also when the clock of the machine was put back.
+    t.stamp = std.num.max(t.stamp + 1, std.num.max(wall, 0).to_u64())
+    text.push_u64_be(t.stamp)
+    text.push_u32_be(ours)
+    let made = begin(me.agree, me.public.agree, t.them.agree, fresh, prologue(t.use_, t.me, t.them.address), text.view_of())
+    std.mem.volatile_zero(mut fresh)
+    let .Some((begun, body)) = made else { return .None }
+    let m = std.bytes.Bytes.with_capacity(FIRST_BYTES)
+    m.push_u32_be(FIRST.to_u32() << 24)
+    m.push_bytes(body)
+    let message = std.bytes.Bytes.into_vec(move m)
+    t.started = .Some(Started { begun, ours, since: now, message: message.clone() })
+    t.tried = now
+    t.tries += 1
+    .Some(message)
+}
+
+/// Seals a text for it. Without keys the text waits, and what comes back begins them. `head` stands before the message, and is under the seal.
+pub fn Talk.send(mut t: Talk, me: Identity, head: [u8], text: [u8], wall: i64, now: i64) -> Option<Vec<u8>> needs { Crypto } {
+    if t.is_up(now) { return t.seal(head, text, now) }
+    if t.waiting.len() >= WAITING { let _ = t.waiting.try_remove(0) }
+    t.waiting.push(text.to_vec())
+    if t.started is .Some(_) { .None } else { t.tries = 0; t.begin(me, wall, now) }
+}
+priv fn Talk.seal(mut t: Talk, head: [u8], text: [u8], now: i64) -> Option<Vec<u8>> needs { Crypto } {
+    if t.now_.is_empty() { return .None }
+    let (h, n) = (t.now_[0].out, t.now_[0].n)
+    let out = std.bytes.Bytes.with_capacity(DATA_HEAD + text.len + TAG)
+    out.push_u32_be(DATA.to_u32() << 24)
+    out.push_u32_be(t.now_[0].theirs)
+    out.push_u64_be(n)
+    let body: Vec<u8> = Vec.filled(text.len + TAG, 0u8)
+    if Crypto.seal(h, n, join(head, out.view_of()), text, mut body) != 0 { return .None }
+    out.push_bytes(body)
+    t.now_[0].n += 1
+    t.sent = now
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+priv fn Talk.let_go(mut t: Talk, head: [u8], now: i64) -> Vec<Vec<u8>> needs { Crypto } {
+    let out: Vec<Vec<u8>> = []
+    for x in std.mem.take(mut t.waiting) { if t.seal(head, x, now) is .Some(m) { out.push(m) } }
+    out
+}
+
+/// What is due: a handshake again, or new keys before the old ones end. Ask it a few times each second.
+/// `keep`: there are to be keys always, as on a link.
+pub fn Talk.tick(mut t: Talk, me: Identity, keep: bool, wall: i64, now: i64) -> Option<Vec<u8>> needs { Crypto } {
+    if !t.before.is_empty() && now - t.before[0].since >= KEYS_FOR { drop_it(mut t.before) }
+    if !t.next.is_empty() && now - t.next[0].since >= KEYS_FOR { drop_it(mut t.next) }
+    let up = t.is_up(now)
+    let old = up && t.now_[0].began && now - t.now_[0].since >= AGAIN_AFTER
+    if !up { drop_it(mut t.now_) }
+    if t.started is .Some(_) {
+        if !keep && t.tries >= TRIES { t.started = .None; t.waiting.clear(); return .None }
+        return t.begin(me, wall, now)
+    }
+    // Keys that nobody used for long are left to end.
+    if old && now - std.num.max(t.sent, t.heard) < AGAIN_AFTER || keep && !up || !t.waiting.is_empty() { t.tries = 0; return t.begin(me, wall, now) }
+    .None
+}
+
+/// Whether a message is made with keys that we have. One that is not comes from somebody who talks with an earlier run of us.
+pub fn Talk.knows(t: Talk, m: [u8]) -> bool {
+    if m.len < DATA_HEAD || m[0] != DATA { return true }
+    let n = std.bytes.load_u32_be(m, 4)
+    for s in t.now_ { if s.ours == n { return true } }
+    for s in t.before { if s.ours == n { return true } }
+    for s in t.next { if s.ours == n { return true } }
+    false
+}
+/// The other one says that it does not have our keys. Anybody can say that, so the keys stay until there are new ones, and it is tried only now and then.
+pub fn Talk.renew(mut t: Talk, me: Identity, wall: i64, now: i64) -> Option<Vec<u8>> needs { Crypto } {
+    if t.started is .Some(_) || t.now_.is_empty() || now - t.now_[0].since < TRY_EVERY { return .None }
+    t.tries = 0
+    t.begin(me, wall, now)
+}
+
+/// Who sends this first message: for one with whom there is no talk yet. That it knows the secret is proven by this;
+/// that it is there now, and not a message of before, is only so when it uses the keys.
+pub fn who_begins(me: Identity, u: Use, from: Address, m: [u8]) -> Option<Public> needs { Crypto } { if opened(me, u, from, m) is .Some((p, _, _, _)) { .Some(p) } else { .None } }
+priv fn opened(me: Identity, u: Use, from: Address, m: [u8]) -> Option<(Public, u64, u32, Came)> needs { Crypto } {
+    if m.len != FIRST_BYTES || std.bytes.load_u32_be(m, 0) != FIRST.to_u32() << 24 { return .None }
+    let .Some(came) = hear_first(me.agree, me.public.agree, prologue(u, from, me.public.address), m[4..m.len]) else { return .None }
+    if came.text.len() != FIRST_TEXT { return .None }
+    let .Some(p) = public_at(join(came.text[0..KEY], came.them), 0) else { return .None }
+    if p.address != from { return .None }
+    .Some((p, std.bytes.load_u64_be(came.text, KEY), std.bytes.load_u32_be(came.text, KEY + 8), came))
+}
+
+/// A message from the other one. `head` is what stood before it, `back` what will stand before the answers.
+pub fn Talk.hear(mut t: Talk, me: Identity, head: [u8], back: [u8], m: [u8], now: i64) -> Heard needs { Crypto } {
+    if m.len < DATA_HEAD { return .No }
+    match m[0] {
+        FIRST => t.hear_begin(me, m, now),
+        SECOND => t.hear_answer(me, back, m, now),
+        DATA => t.hear_data(head, back, m, now),
+        _ => .No,
+    }
+}
+priv fn Talk.hear_begin(mut t: Talk, me: Identity, m: [u8], now: i64) -> Heard needs { Crypto } {
+    // Both began at once: that of the lower address counts, and the lower one goes on until it is answered.
+    if t.started is .Some(_) { if t.me.is_below(t.them.address) { return .No } }
+    let .Some((p, stamp, theirs, came)) = opened(me, t.use_, t.them.address, m) else { return .No }
+    if p.address != t.them.address || stamp <= t.stamp_in { return .No }
+    let .Some(fresh) = random(KEY) else { return .No }
+    let ours = fresh_number(t)
+    let number = std.bytes.Bytes.with_capacity(4)
+    number.push_u32_be(ours)
+    let made = answer(mut came, fresh, number.view_of())
+    std.mem.volatile_zero(mut fresh)
+    let .Some((keys, body)) = made else { return .No }
+    let .Some(s) = session(keys, false, ours, theirs, now) else { return .No }
+    t.stamp_in = stamp
+    drop_it(mut t.next)
+    t.next.push(move s)
+    t.started = .None
+    let out = std.bytes.Bytes.with_capacity(SECOND_BYTES)
+    out.push_u32_be(SECOND.to_u32() << 24)
+    out.push_u32_be(theirs)
+    out.push_bytes(body)
+    .Yes { send: [std.bytes.Bytes.into_vec(move out)] }
+}
+priv fn Talk.hear_answer(mut t: Talk, me: Identity, back: [u8], m: [u8], now: i64) -> Heard needs { Crypto } {
+    let .Some(b) = t.started else { return .No }
+    if m.len != SECOND_BYTES || std.bytes.load_u32_be(m, 0) != SECOND.to_u32() << 24 || std.bytes.load_u32_be(m, 4) != b.ours { return .No }
+    let .Some((keys, number)) = hear_second(b.begun, me.agree, m[8..m.len]) else { return .No }
+    if number.len() != 4 { return .No }
+    let .Some(s) = session(keys, true, b.ours, std.bytes.load_u32_be(number, 0), now) else { return .No }
+    t.started = .None
+    t.step(move s)
+    t.heard = now
+    // The other one only trusts the new keys when it sees them used.
+    let send = t.let_go(back, now)
+    if send.is_empty() { if t.seal(back, [], now) is .Some(x) { send.push(x) } }
+    .Yes { send }
+}
+priv fn Talk.step(mut t: Talk, move s: Session) needs { Crypto } {
+    drop_it(mut t.before)
+    t.before = std.mem.take(mut t.now_)
+    t.now_.push(move s)
+    t.turn += 1
+}
+priv fn open_with(mut s: Session, head: [u8], m: [u8], now: i64) -> Option<Vec<u8>> needs { Crypto } {
+    let n = std.bytes.load_u64_be(m, 8)
+    if now - s.since >= KEYS_FOR || !s.seen.is_new(n) { return .None }
+    let out: Vec<u8> = Vec.filled(m.len - DATA_HEAD - TAG, 0u8)
+    if Crypto.open(s.in_, n, join(head, m[0..DATA_HEAD]), m[DATA_HEAD..m.len], mut out) != 0 { return .None }
+    s.seen.add(n)
+    .Some(out)
+}
+priv fn Talk.hear_data(mut t: Talk, head: [u8], back: [u8], m: [u8], now: i64) -> Heard needs { Crypto } {
+    if m.len < DATA_HEAD + TAG { return .No }
+    let to = std.bytes.load_u32_be(m, 4)
+    let text: Option<Vec<u8>> = .None
+    if !t.now_.is_empty() && t.now_[0].ours == to { text = open_with(mut t.now_[0], head, m, now) }
+    else if !t.before.is_empty() && t.before[0].ours == to { text = open_with(mut t.before[0], head, m, now) }
+    else if !t.next.is_empty() && t.next[0].ours == to {
+        text = open_with(mut t.next[0], head, m, now)
+        if text is .Some(_) { for s in std.mem.take(mut t.next) { t.step(s.clone()) } }
+    }
+    let .Some(got) = text else { return .No }
+    t.heard = now
+    let send = t.let_go(back, now)
+    if got.is_empty() { .Yes { send } } else { .Text { text: got, send } }
+}

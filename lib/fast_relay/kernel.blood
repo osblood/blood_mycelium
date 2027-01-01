@@ -1,0 +1,63 @@
+/// The relay in the kernel of Linux, and how its tables follow those of `Relay`. It needs root.
+namespace fast_relay
+
+pub shareable extern service Kernel {
+    priv fn open(key: [u8], me: u32, port: i32) -> i64 = "relay_open"
+    priv fn close(h: i64) = "relay_close"
+    priv fn attach(h: i64, name: [u8], only_pass: i32) -> i32 = "relay_attach"
+    priv fn near(h: i64, who: [u8], hop: [u8]) -> i32 = "relay_near"
+    priv fn super_(h: i64, number: u32, hop: [u8]) -> i32 = "relay_super"
+    priv fn home(h: i64, who: [u8], number: i32) -> i32 = "relay_home"
+    priv fn counts(h: i64, mut out: [u8]) -> i32 = "relay_counts"
+    priv fn try_(h: i64, packet: [u8], index: i32, repeat: i32, mut out: [u8]) -> i64 = "relay_try"
+}
+priv const COUNTS: u64 = 40
+
+/// Gives the number of it, or what went wrong as a negative number of Linux.
+pub fn kernel_open(secret: [u8], me: u32, port: u16) -> i64 needs { Kernel } { Kernel.open(secret, me, port.to_i32()) }
+pub fn kernel_close(h: i64) needs { Kernel } { Kernel.close(h) }
+/// On a network interface: 1 in its driver, 2 behind it, which is slower. `only_pass` is for the far end of a virtual cable.
+pub fn kernel_attach(h: i64, name: str, only_pass: bool) -> i32 needs { Kernel } { Kernel.attach(h, std.bytes.of_str(name), if only_pass { 1 } else { 0 }) }
+
+priv fn address(a: edge_seal.Address) -> Vec<u8> { let b = std.bytes.Bytes.with_capacity(16); a.put(mut b); std.bytes.Bytes.into_vec(move b) }
+/// One without IPv4 gets no address there: then the kernel leaves its packets to the program.
+priv fn hop_bytes(h: Hop) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(38)
+    b.push_u32_be(if h.at.is_four() { (h.at.lo & 0xffffffff).to_u32() } else { 0 })
+    b.push_u16_be(h.at.port)
+    h.ours.put(mut b)
+    h.theirs.put(mut b)
+    std.bytes.Bytes.into_vec(move b)
+}
+/// Without a key for what goes to it, it cannot be sent to yet.
+priv fn usable(h: Hop) -> Vec<u8> { if h.theirs.is_set() { hop_bytes(h) } else { [] } }
+/// Gives the kernel all that changed. How many of these it did not take.
+pub fn Relay.to_kernel(mut r: Relay, h: i64) -> u64 needs { Kernel } {
+    let bad: u64 = 0
+    for c in std.mem.take(mut r.changes) {
+        let e = match c {
+            .Near { who, hop } => Kernel.near(h, address(who), usable(hop)),
+            .Far { who } => Kernel.near(h, address(who), []),
+            .Super { number, hop } => Kernel.super_(h, number, usable(hop)),
+            .NoSuper { number } => Kernel.super_(h, number, []),
+            .Home { who, number } => Kernel.home(h, address(who), number.to_i32()),
+            .NoHome { who } => Kernel.home(h, address(who), -1),
+        }
+        if e != 0 { bad += 1 }
+    }
+    bad
+}
+@derive(std.Copy) pub struct KernelCounts { pub relayed: u64 = 0, pub bad_tag: u64 = 0, pub no_edge: u64 = 0, pub hops: u64 = 0, pub to_program: u64 = 0 }
+pub fn kernel_counts(h: i64) -> KernelCounts needs { Kernel } {
+    let b: Vec<u8> = Vec.filled(COUNTS, 0u8)
+    if Kernel.counts(h, mut b) != 0 { return KernelCounts {} }
+    KernelCounts { relayed: std.bytes.load_u64_le(b, 0), bad_tag: std.bytes.load_u64_le(b, 8), no_edge: std.bytes.load_u64_le(b, 16), hops: std.bytes.load_u64_le(b, 24), to_program: std.bytes.load_u64_le(b, 32) }
+}
+
+/// For tests: one whole packet through the kernel, as if it came at interface `index`. What the kernel does (1 drops, 2 gives it to the program, 3 and 4 send it), and what became of it.
+pub fn kernel_try(h: i64, packet: [u8], index: i32) -> (i64, Vec<u8>) needs { Kernel } {
+    let out: Vec<u8> = Vec.filled(2048, 0u8)
+    let r = Kernel.try_(h, packet, index, 1, mut out)
+    if r < 0 { return (r, []) }
+    (r >> 16, out.slice(0, (r & 0xffff).to_u64()))
+}

@@ -1,0 +1,67 @@
+/// What stands in the open before the sealed bytes, 48 bytes: the kernel has to read it.
+///   0 magic, 1 kind, 2 hops, 3 zero, 4 number of the supernode it comes from, 8 to, 24 from, 40 tag
+namespace fast_relay
+
+pub const HEAD: u64 = 48
+pub const MAGIC: u8 = 0xb7
+/// In place of the number of a supernode: it comes from an edge.
+pub const EDGE: u32 = 0xffffffff
+pub const HOPS: u8 = 4
+
+/// From edge to edge over supernodes. The only kind that is passed on, and that has a tag.
+pub const PACKET: u8 = 1
+/// Between two that have a link, or want one.
+pub const LINK: u8 = 2
+/// From edge to edge without anybody between them.
+pub const DIRECT: u8 = 3
+/// How far is a supernode, and its answer.
+pub const PROBE: u8 = 4
+pub const PROBED: u8 = 5
+/// "I am here", for all on the own network, and the answer to one.
+pub const CALL: u8 = 6
+pub const CALLED: u8 = 7
+
+/// A place on the network below: an IPv6 address, or one of IPv4 as `::ffff:a.b.c.d`.
+@derive(std.Copy, std.Eq, std.Hash) pub struct Endpoint { pub hi: u64 = 0, pub lo: u64 = 0, pub port: u16 = 0, pub scope: u32 = 0 }
+pub fn Endpoint.is_four(e: Endpoint) -> bool { e.hi == 0 && e.lo >> 32 == 0xffff }
+pub fn Endpoint.text(e: Endpoint) -> str {
+    let v = e.lo
+    if e.is_four() { "${v >> 24 & 255}.${v >> 16 & 255}.${v >> 8 & 255}.${v & 255}:${e.port}" } else { "[${std.sys.Ipv6Addr { hi: e.hi, lo: e.lo }.text()}]:${e.port}" }
+}
+
+/// The key of a tag. Who gets the packets chooses it, and tells it over the sealed link.
+@derive(std.Copy, std.Eq) pub struct TagKey { pub a: u64 = 0, pub b: u64 = 0 }
+pub fn tag_key_at(b: [u8], at: u64) -> TagKey { TagKey { a: std.bytes.load_u64_le(b, at), b: std.bytes.load_u64_le(b, at + 8) } }
+pub fn TagKey.put(k: TagKey, mut out: std.bytes.Bytes) { out.push_u64_le(k.a); out.push_u64_le(k.b) }
+pub fn TagKey.is_set(k: TagKey) -> bool { k.a != 0 || k.b != 0 }
+
+@derive(std.Copy) pub struct Head { pub kind: u8, pub hops: u8 = HOPS, pub from: u32 = EDGE, pub dst: edge_seal.Address, pub src: edge_seal.Address }
+pub fn head_at(b: [u8]) -> Option<Head> {
+    if b.len < HEAD || b[0] != MAGIC { return .None }
+    .Some(Head { kind: b[1], hops: b[2], from: std.bytes.load_u32_be(b, 4), dst: edge_seal.address_at(b, 8), src: edge_seal.address_at(b, 24) })
+}
+/// SipHash-2-4 over the head. It says: this was sent by the one with whom we have the key. It says nothing of what is sealed.
+pub fn tag_of(k: TagKey, head: [u8]) -> u64 { std.crypto.siphash24(k.a, k.b, head[0..40]) }
+/// A whole packet.
+pub fn packet(h: Head, key: TagKey, body: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(HEAD + body.len)
+    b.push_byte(MAGIC)
+    b.push_byte(h.kind)
+    b.push_byte(h.hops)
+    b.push_byte(0)
+    b.push_u32_be(h.from)
+    h.dst.put(mut b)
+    h.src.put(mut b)
+    let tag = if key.is_set() { tag_of(key, b.view_of()) } else { 0 }
+    b.push_u64_le(tag)
+    b.push_bytes(body)
+    std.bytes.Bytes.into_vec(move b)
+}
+pub fn has_tag(k: TagKey, b: [u8]) -> bool { k.is_set() && tag_of(k, b) == std.bytes.load_u64_le(b, 40) }
+/// What is under the seal of two: to whom, and from whom.
+pub fn under(dst: edge_seal.Address, src: edge_seal.Address) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(32)
+    dst.put(mut b)
+    src.put(mut b)
+    std.bytes.Bytes.into_vec(move b)
+}

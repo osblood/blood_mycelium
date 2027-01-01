@@ -1,0 +1,306 @@
+/// Whole networks in one test: edges and supernodes, a network between them that is slow and loses packets, and some that lie.
+namespace supernode_net
+
+priv const WALL: i64 = 1800000000000000000
+priv fn sip() -> std.crypto.SipKey { std.crypto.SipKey.from_bytes([7u8; 16]) }
+priv fn who(kind: u8, n: u64) -> edge_seal.Identity needs { edge_seal.Crypto } {
+    let s: Vec<u8> = Vec.filled(32, kind)
+    std.bytes.store_u64_le_slice(mut s, 0, n)
+    let .Some(i) = edge_seal.identity_of(s) else { assert false; return who(kind, n) }
+    i
+}
+/// Edge n has 10.1.x.x, supernode n has 10.2.x.x.
+priv fn at_edge(n: u64) -> fast_relay.Endpoint { fast_relay.Endpoint { lo: 0xffff00000000 | 0x0a010000 | n, port: 9660 } }
+priv fn at_super(n: u64) -> fast_relay.Endpoint { fast_relay.Endpoint { lo: 0xffff00000000 | 0x0a020000 | n, port: 9660 } }
+
+/// Messages on their way, by the millisecond at which they arrive. `lan[i]`: on which own network edge i is, 0: alone.
+priv struct Net {
+    edges: Vec<Edge> = [], supers: Vec<Super> = [], edge_on: Vec<bool> = [], super_on: Vec<bool> = [], lan: Vec<u64> = [], list: Vec<Known> = [],
+    way: Map<i64, Vec<(fast_relay.Endpoint, fast_relay.Endpoint, Vec<u8>)>> = Map.new(), now: i64 = 1000, loss: u64 = 0, doubles: u64 = 0, rng: std.rand.Rng,
+    /// Without it only own networks work.
+    internet: bool = true, sent: u64 = 0, direct: u64 = 0,
+}
+priv fn net(edges: u64, supers: u64, seed: u64) -> Net needs { edge_seal.Crypto } {
+    let n = Net { rng: std.rand.seeded(seed) }
+    for i in 0..supers { n.list.push(Known { number: i.to_u32(), public: who(2, i).public, at: at_super(i) }) }
+    for i in 0..supers { n.supers.push(super_of(who(2, i), i.to_u32(), sip(), WALL, n.now)); n.supers[i].set_known(n.list); n.super_on.push(true) }
+    for i in 0..edges { n.edges.push(edge_of(who(1, i), sip())); n.edges[i].port = 9660; n.edges[i].set_known(n.list); n.edge_on.push(true); n.lan.push(0) }
+    n
+}
+/// Edge i is closest to supernode i, and further from each next one.
+priv fn far(n: Net, a: fast_relay.Endpoint, b: fast_relay.Endpoint) -> i64 {
+    let (ka, kb) = (a.lo >> 16 & 255, b.lo >> 16 & 255)
+    if ka == 1 && kb == 1 { return 1 }
+    if ka == 2 && kb == 2 { return 20 }
+    let (e, s) = if ka == 1 { (a.lo & 0xffff, b.lo & 0xffff) } else { (b.lo & 0xffff, a.lo & 0xffff) }
+    let m = n.supers.len()
+    3 + 8 * ((s + m - e % m) % m).to_i64()
+}
+priv fn Net.put(mut n: Net, from: fast_relay.Endpoint, to: fast_relay.Endpoint, move b: Vec<u8>) {
+    let (ka, kb) = (from.lo >> 16 & 255, to.lo >> 16 & 255)
+    n.sent += 1
+    if ka == 1 && kb == 1 { let (x, y) = (n.lan[from.lo & 0xffff], n.lan[to.lo & 0xffff]); n.direct += 1; if x == 0 || x != y { return () } } else if !n.internet { return () }
+    if n.loss > 0 && n.rng.below(100) < n.loss { return () }
+    let times: u64 = if n.doubles > 0 && n.rng.below(100) < n.doubles { 2 } else { 1 }
+    for k in 0..times {
+        let at = n.now + far(n, from, to) + if n.loss > 0 { n.rng.below(4).to_i64() } else { 0 }
+        let x = (from, to, b.clone())
+        let there = n.way.modify(at) { mut all => all.push(x.clone()) }
+        if !there { let _ = n.way.insert(at, [x]) }
+    }
+}
+priv fn Net.out_edge(mut n: Net, i: u64) {
+    for o in std.mem.take(mut n.edges[i].out) { n.put(at_edge(i), o.to, o.bytes.clone()) }
+    for c in std.mem.take(mut n.edges[i].calls) { for k in 0..n.edges.len() { if k != i && n.lan[k] == n.lan[i] && n.lan[i] != 0 && n.edge_on[k] { n.put(at_edge(i), at_edge(k), c.clone()) } } }
+}
+priv fn Net.out_super(mut n: Net, i: u64) { for o in std.mem.take(mut n.supers[i].out) { n.put(at_super(i), o.to, o.bytes.clone()) } }
+priv fn Net.clock(mut n: Net) {
+    for i in 0..n.edges.len() { n.edges[i].now = n.now; n.edges[i].us = n.now * 1000; n.edges[i].wall = WALL + n.now * MILLI }
+    for i in 0..n.supers.len() { n.supers[i].now = n.now; n.supers[i].wall = WALL + n.now * MILLI }
+}
+/// Lets time go on, millisecond by millisecond.
+priv fn Net.run(mut n: Net, ms: i64) needs { edge_seal.Crypto } {
+    let end = n.now + ms
+    while n.now < end {
+        n.now += 1
+        n.clock()
+        for (from, to, b) in n.way.remove(n.now) ?? [] {
+            let i = to.lo & 0xffff
+            if to.lo >> 16 & 255 == 1 { if n.edge_on[i] { n.edges[i].hear(from, b); n.out_edge(i) } } else if n.super_on[i] { n.supers[i].hear(from, b.clone()); n.out_super(i) }
+        }
+        if n.now % 100 == 0 {
+            for i in 0..n.supers.len() { if n.super_on[i] { n.supers[i].tick(); n.out_super(i) } }
+            for i in 0..n.edges.len() { if n.edge_on[i] { n.edges[i].tick(); n.out_edge(i) } }
+        }
+    }
+}
+priv fn ip(from: edge_seal.Address, to: edge_seal.Address, text: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0x60000000)
+    b.push_u16_be(text.len().to_u16())
+    b.push_u16_be(0x3b40)
+    from.put(mut b)
+    to.put(mut b)
+    b.push_str(text)
+    std.bytes.Bytes.into_vec(move b)
+}
+priv fn Net.say(mut n: Net, a: u64, b: u64, text: str) needs { edge_seal.Crypto } {
+    n.clock()
+    let p = ip(n.edges[a].address(), n.edges[b].address(), text)
+    assert n.edges[a].send(p)
+    n.out_edge(a)
+}
+/// What edge b gave to its machine, from edge a.
+priv fn Net.got(mut n: Net, b: u64) -> Vec<str> { [(try std.text.from_utf8(p.slice(40, p.len()))).ok() ?? "?" for p in std.mem.take(mut n.edges[b].up)] }
+priv fn Net.all_attached(n: Net) -> bool { for i in 0..n.edges.len() { if n.edge_on[i] && !n.edges[i].is_attached() { return false } }; true }
+/// Every supernode that runs knows of every edge that runs where it is, and all say the same.
+priv fn Net.all_agree(n: Net) -> bool {
+    for i in 0..n.edges.len() { if n.edge_on[i] {
+        let home = if n.edges[i].links.is_empty() { std.u32.MAX } else { n.edges[i].links[0].number }
+        for k in 0..n.supers.len() { if n.super_on[k] { if n.supers[k].relay.home_of(n.edges[i].address()) is .Some(h) { if h != home { return false } } else { return false } } }
+    } }
+    true
+}
+priv fn Net.end(mut n: Net) needs { edge_seal.Crypto } { for i in 0..n.edges.len() { n.edges[i].close() }; for i in 0..n.supers.len() { n.supers[i].close() } }
+
+test "edges find the closest supernode, and reach each other over two" {
+    provide { edge_seal.Crypto } {
+        let n = net(6, 3, 1)
+        n.run(3000)
+        assert n.all_attached() && n.all_agree()
+        for i in 0..6 { assert n.edges[i].links[0].number.to_u64() == i % 3 && n.edges[i].links.len() == 2 }
+        for s in n.supers { assert s.links() == 2 && s.all_told() }
+        for a in 0..6 { for b in 0..6 { if a != b { n.say(a, b, "from $a") } } }
+        n.run(300)
+        for b in 0..6 { let got = n.got(b); got.sort(); assert got.len() == 5 && !got.contains("from $b") }
+        assert n.direct == 0
+        n.end()
+    }
+}
+
+test "three edges on one network find each other, also without internet" {
+    provide { edge_seal.Crypto } {
+        let n = net(4, 2, 2)
+        n.internet = false
+        for i in 0..3 { n.lan[i] = 1 }
+        n.run(200)
+        for i in 0..3 { assert n.edges[i].neighbours().len() == 2 && !n.edges[i].is_attached() }
+        assert n.edges[3].neighbours().is_empty()
+        for a in 0..3 { for b in 0..3 { if a != b { n.say(a, b, "$a$b") } } }
+        n.run(50)
+        for b in 0..3 { assert n.got(b).len() == 2 }
+        // One goes, and comes back later as a new run that knows nothing.
+        n.edge_on[2] = false
+        n.run(20000)
+        n.edges[2].close()
+        n.edges[2] = edge_of(who(1, 2), sip())
+        n.edges[2].port = 9660
+        n.edge_on[2] = true
+        n.run(200)
+        n.say(2, 0, "back")
+        n.say(1, 2, "lost")
+        n.run(50)
+        // Edge 1 still used the keys of before, and was told so. From now on it goes well.
+        n.say(1, 2, "welcome")
+        n.run(50)
+        assert n.got(0) == ["back"] && n.got(2) == ["welcome"]
+        n.end()
+    }
+}
+
+test "on one network packets go straight, and over the supernode when that stops" {
+    provide { edge_seal.Crypto } {
+        let n = net(2, 2, 3)
+        n.lan[0] = 5
+        n.lan[1] = 5
+        n.run(3000)
+        n.say(0, 1, "a")
+        n.run(200)
+        let (a, b) = (n.edges[0].address(), n.edges[1].address())
+        assert n.got(1) == ["a"] && n.edges[0].is_straight(b) && n.edges[1].is_straight(a)
+        let relayed = n.supers[0].relay.counts.relayed + n.supers[1].relay.counts.relayed
+        for i in 0..50 { n.say(0, 1, "$i"); n.run(100) }
+        assert n.got(1).len() == 50 && n.supers[0].relay.counts.relayed + n.supers[1].relay.counts.relayed == relayed
+        // One of them walks out of the house.
+        n.lan[1] = 0
+        n.run(6000)
+        for i in 0..20 { n.say(0, 1, "$i"); n.say(1, 0, "$i"); n.run(100) }
+        assert n.got(1).len() == 20 && n.got(0).len() == 20 && !n.edges[0].is_straight(b)
+        n.end()
+    }
+}
+
+test "a supernode stops, and its edges go on with another within three seconds" {
+    provide { edge_seal.Crypto } {
+        let n = net(6, 3, 4)
+        n.run(3000)
+        n.say(0, 1, "before")
+        n.run(200)
+        assert n.got(1) == ["before"]
+        n.super_on[0] = false
+        let first: i64 = -1
+        for i in 0..50 { n.say(0, 1, "$i"); n.say(1, 0, "$i"); n.run(100); if first < 0 && !n.got(1).is_empty() && !n.edges[0].up.is_empty() { first = n.now - 4200 + 1000 } }
+        assert first > 0 && first <= 3000
+        n.run(1000)
+        assert n.all_attached() && n.all_agree() && n.edges[0].links[0].number == 1
+        // It comes back with nothing in its memory. The closest edges return to it, and it learns all from the others.
+        n.supers[0].close()
+        n.supers[0] = super_of(who(2, 0), 0, sip(), WALL + n.now * MILLI, n.now)
+        n.supers[0].set_known(n.list)
+        n.super_on[0] = true
+        n.run(150000)
+        assert n.all_attached() && n.all_agree() && n.edges[0].links[0].number == 0
+        n.got(0)
+        n.say(3, 1, "after")
+        n.run(300)
+        assert n.got(1).contains("after")
+        n.end()
+    }
+}
+
+test "an edge moves to a closer supernode and no packet is lost" {
+    provide { edge_seal.Crypto } {
+        let n = net(4, 4, 5)
+        // Edge 0 first only knows the two that are furthest.
+        n.edges[0].set_known([n.list[2].clone(), n.list[3].clone()])
+        n.run(3000)
+        assert n.edges[0].links[0].number == 2
+        n.say(1, 0, "hi")
+        n.run(300)
+        assert n.got(0) == ["hi"]
+        n.edges[0].set_known(n.list)
+        let (sent, got): (u64, u64) = (0, 0)
+        for i in 0..1000 { n.say(1, 0, "x$i"); n.say(0, 1, "y$i"); sent += 1; n.run(10); got += n.got(0).len() }
+        n.run(500)
+        got += n.got(0).len()
+        assert n.edges[0].links[0].number == 0 && got == sent && n.got(1).len() == sent
+        assert n.all_agree()
+        n.end()
+    }
+}
+
+test "only those on the list are let in, by their whole address" {
+    provide { edge_seal.Crypto } {
+        let n = net(3, 2, 6)
+        let list: Set<edge_seal.Address> = Set.new()
+        let _ = list.insert(n.edges[1].address())
+        n.edges[0].only = .Some(list)
+        n.lan[0] = 1
+        n.lan[2] = 1
+        n.run(3000)
+        n.say(1, 0, "friend")
+        n.say(2, 0, "stranger")
+        n.run(1000)
+        assert n.got(0) == ["friend"] && n.edges[0].counts.refused > 0 && n.edges[0].neighbours().is_empty()
+        assert !n.edges[0].send(ip(n.edges[0].address(), n.edges[2].address(), "no"))
+        n.end()
+    }
+}
+
+test "a supernode that lies gets nowhere" {
+    provide { edge_seal.Crypto } {
+        let n = net(2, 3, 7)
+        n.run(3000)
+        let (victim, evil) = (n.edges[0].address(), n.supers[2].me.clone())
+        // It says that edge 0 is with itself: with a signature of its own, with an old row under its own number, and with the true row.
+        let forged = sign_row(evil, 2, (WALL + 10 * MILLI * 1000).to_u64()) ?? return ()
+        forged.who = n.edges[0].me.public.clone()
+        let bad = n.supers[1].counts.rows_bad
+        super_hears_row(mut n.supers[1], 2, forged, false)
+        let old = sign_row(n.edges[0].me, 2, (WALL - DAY * 2).to_u64()) ?? return ()
+        super_hears_row(mut n.supers[1], 2, old, false)
+        let earlier = sign_row(n.edges[0].me, 2, WALL.to_u64()) ?? return ()
+        super_hears_row(mut n.supers[1], 2, earlier, false)
+        let of_0 = sign_row(n.edges[0].me, 0, (WALL + 100000 * MILLI).to_u64()) ?? return ()
+        super_hears_row(mut n.supers[1], 2, of_0, false)
+        super_hears_row(mut n.supers[1], 2, of_0, true)
+        assert n.supers[1].relay.home_of(victim) is .Some(h) && h == 0 && n.supers[1].counts.rows_bad >= bad + 3
+        // An edge cannot send in the name of another one: its tag is only good for itself.
+        let p = fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, dst: n.edges[1].address(), src: victim }, fast_relay.TagKey { a: 1, b: 2 }, [1u8, 2, 3])
+        let bad = n.supers[0].relay.counts.bad_tag
+        n.supers[0].hear(at_edge(0), p.clone())
+        n.supers[0].hear(at_edge(1), p)
+        assert n.supers[0].relay.counts.bad_tag == bad + 2
+        // False keys for an address are seen, whoever brings them.
+        let b: Vec<u8> = [TELL_KEYS]
+        for x in who(9, 9).public.agree { b.push(x) }
+        for x in who(9, 9).public.sign { b.push(x) }
+        edge_hears(mut n.edges[0], fast_relay.Head { kind: fast_relay.DIRECT, dst: victim, src: n.edges[1].address() }, b, at_edge(1))
+        n.say(0, 1, "still right")
+        n.run(300)
+        assert n.got(1) == ["still right"]
+        n.end()
+    }
+}
+
+test "much goes wrong on the way, and in the end all is right" (seed: u64) {
+    provide { edge_seal.Crypto } {
+        let n = net(12, 4, seed)
+        n.loss = 15
+        n.doubles = 10
+        for i in 0..4 { n.lan[i] = 1 }
+        n.run(6000)
+        let all: Set<str> = Set.new()
+        for round in 0..60 {
+            let r = n.rng.below(10)
+            if r == 0 { let k = n.rng.below(4); let on: u64 = 0; for x in n.super_on { if x { on += 1 } }; if !n.super_on[k] || on > 2 { n.super_on[k] = !n.super_on[k]; if n.super_on[k] { n.supers[k].close(); n.supers[k] = super_of(who(2, k), k.to_u32(), sip(), WALL + n.now * MILLI, n.now); n.supers[k].set_known(n.list) } } }
+            if r == 1 { let k = n.rng.below(4); n.lan[k] = 1 - n.lan[k] }
+            for i in 0..12 { let to = (i + 1 + n.rng.below(11)) % 12; n.say(i, to, "$round $i") }
+            n.run(300)
+            for i in 0..12 { for t in n.got(i) { assert all.insert("$i: $t") } }
+        }
+        // Then it is quiet again.
+        n.loss = 0
+        n.doubles = 0
+        for k in 0..4 { if !n.super_on[k] { n.super_on[k] = true } }
+        n.run(90000)
+        assert n.all_attached()
+        assert n.all_agree()
+        for i in 0..12 { let _ = n.got(i) }
+        for i in 0..12 { n.say(i, (i + 5) % 12, "end $i") }
+        n.run(1500)
+        for i in 0..12 { assert n.got((i + 5) % 12) == ["end $i"] }
+        assert all.len() > 200
+        n.end()
+    }
+}

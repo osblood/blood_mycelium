@@ -1,0 +1,427 @@
+/// An edge: a machine in the network. It takes IPv6 packets of its machine, seals them for the one they are for, and sends them
+/// straight when that one is on the same network, else over the closest supernode. A second supernode always stands ready.
+namespace supernode_net
+
+// The first byte between edges, beside those of `edge_seal`: who has these keys? The address says whether the answer is true.
+priv const ASK_KEYS: u8 = 4
+priv const TELL_KEYS: u8 = 5
+priv const KEYS_BYTES: u64 = 65
+/// "I do not have the keys of what you sent": after one of two started again.
+priv const NO_KEYS: u8 = 6
+/// After a move the link of before still gets what is on its way.
+priv const AFTER_MOVE: i64 = 5000
+
+pub const PING_EVERY: i64 = 1000
+/// A supernode that is silent for so long is taken for gone.
+pub const SILENT: i64 = 2600
+/// A way without anybody between counts for so long after the last word that came over it.
+priv const DIRECT_FOR: i64 = 5000
+/// On a direct way something goes back at least so often, so that the other one sees that it works.
+priv const SAY_BACK: i64 = 2000
+/// One that called on the own network is thought to be there for so long.
+priv const CALLED_FOR: i64 = 100000
+priv const CALL_EVERY: i64 = 30000
+priv const PROBE_EVERY: i64 = 60000
+priv const PROBE_FOR: i64 = 90000
+priv const PROBES: u64 = 64
+priv const NOT_AGAIN: i64 = 10000
+priv const PEER_IDLE: i64 = 600000
+priv const PEERS: u64 = 20000
+priv const NEIGHBOURS: u64 = 2000
+/// Packets that wait for the keys of somebody.
+priv const UNSENT: u64 = 16
+priv const ASK_EVERY: i64 = 1000
+priv const ASKS: u64 = 10
+priv const NEW_PEERS_A_SECOND: u64 = 500
+/// Another supernode has to be so much closer before an edge moves: a quarter and two milliseconds.
+priv fn is_much_closer(us: i64, than: i64) -> bool { us * 5 / 4 + 2000 < than }
+
+pub struct Link {
+    pub number: u32, pub at: fast_relay.Endpoint, priv address: edge_seal.Address, priv talk: edge_seal.Talk,
+    priv ours: fast_relay.TagKey, priv theirs: fast_relay.TagKey = fast_relay.TagKey {},
+    /// The counter that the supernode has of us, and what it said to it.
+    priv has: u64 = 0, priv status: u8 = NOT_HERE, pub us: i64, priv since: i64, priv pinged: i64 = 0, priv told: i64 = 0,
+}
+priv struct Peer {
+    who: edge_seal.Address,
+    /// One, when its keys are known.
+    talks: Vec<edge_seal.Talk> = [],
+    unsent: Vec<Vec<u8>> = [], asked: i64 = 0, asks: u64 = 0,
+    /// Where it is on our own network, when that works, and when it last did; and what we sent there last.
+    direct: fast_relay.Endpoint = fast_relay.Endpoint {}, direct_at: i64 = 0, direct_sent: i64 = 0, used: i64,
+}
+priv struct Neighbour { public: edge_seal.Public, at: fast_relay.Endpoint, heard: i64 }
+priv struct Far { known: Known, us: i64 = 0, heard: i64 = 0, failed: i64 = 0 }
+
+@derive(std.Copy) pub struct EdgeCounts { pub sent: u64 = 0, pub received: u64 = 0, pub sent_direct: u64 = 0, pub refused: u64 = 0, pub not_ours: u64 = 0, pub moves: u64 = 0 }
+
+pub struct Edge {
+    pub me: edge_seal.Identity, pub out: Vec<Out> = [], pub up: Vec<Vec<u8>> = [], pub calls: Vec<Vec<u8>> = [],
+    /// Milliseconds and microseconds of a clock that never goes back, and nanoseconds of the real one. Set them before each call.
+    pub now: i64 = 0, pub us: i64 = 0, pub wall: i64 = 0, pub counts: EdgeCounts = EdgeCounts {},
+    /// Whom we talk with: nobody but these, when there is a list. It holds whole addresses, and an address is a key.
+    pub only: Option<Set<edge_seal.Address>> = .None,
+    pub discovery: bool = true,
+    /// Our own port, which a call tells to the others.
+    pub port: u16 = 0,
+    /// The first is the one where we are; the second is for when that is gone.
+    pub links: Vec<Link> = [], priv far: Vec<Far> = [],
+    priv peers: Vec<Peer> = [], priv peer_at: std.SecureMap<edge_seal.Address, u64>, priv around: std.SecureMap<edge_seal.Address, Neighbour>,
+    priv row: Option<Row> = .None, priv signed_at: i64 = 0, pub counter: u64 = 0,
+    priv nonce: u64 = 0, priv probed: i64 = 0, priv called: i64 = 0, priv moved: i64 = 0, priv calls_made: u64 = 0, priv tokens: u64 = NEW_PEERS_A_SECOND, priv filled: i64 = 0,
+}
+pub fn edge_of(me: edge_seal.Identity, key: std.crypto.SipKey) -> Edge needs { edge_seal.Crypto } {
+    let nonce = std.bytes.load_u64_be(edge_seal.random(8) ?? Vec.filled(8, 0u8), 0)
+    Edge { me: me.clone(), nonce, peer_at: std.SecureMap.with_key(key), around: std.SecureMap.with_key(key) }
+}
+pub fn Edge.address(e: Edge) -> edge_seal.Address { e.me.public.address }
+/// The supernodes that there are.
+pub fn Edge.set_known(mut e: Edge, all: Vec<Known>) needs { edge_seal.Crypto } {
+    let far: Vec<Far> = []
+    for k in all {
+        let f = Far { known: k.clone() }
+        for o in e.far { if o.known.number == k.number && o.known.public.address == k.public.address && o.known.at == k.at { f = o.clone() } }
+        far.push(f)
+    }
+    e.far = far
+    e.probed = 0
+    let i: u64 = 0
+    while i < e.links.len() {
+        let there = false
+        for f in e.far { if f.known.number == e.links[i].number && f.known.public.address == e.links[i].address { there = true } }
+        if there { i += 1 } else { e.drop_link(i) }
+    }
+}
+priv fn Edge.may(e: Edge, who: edge_seal.Address) -> bool { if e.only is .Some(s) { s.contains(who) } else { true } }
+
+// Packets of the machine.
+
+priv fn Edge.peer(mut e: Edge, who: edge_seal.Address) -> Option<u64> needs { edge_seal.Crypto } {
+    if e.peer_at.get_cloned(who) is .Some(i) { return .Some(i) }
+    if e.peers.len() >= PEERS { return .None }
+    let p = Peer { who, used: e.now }
+    if e.around.get_view(who) is .Some(n) { p.talks.push(edge_seal.talk_with(e.me, n.public, .Edges)) }
+    let _ = e.peer_at.insert(who, e.peers.len())
+    e.peers.push(move p)
+    .Some(e.peers.len() - 1)
+}
+/// One IPv6 packet that the machine wants to send. Whether it was for the network.
+pub fn Edge.send(mut e: Edge, packet: [u8]) -> bool needs { edge_seal.Crypto } {
+    if packet.len < 40 || packet[0] >> 4 != 6 { return false }
+    let (src, dst) = (edge_seal.address_at(packet, 8), edge_seal.address_at(packet, 24))
+    if src != e.address() || !dst.is_ours() || dst == src { e.counts.not_ours += 1; return false }
+    if !e.may(dst) { e.counts.refused += 1; return false }
+    let .Some(i) = e.peer(dst) else { return false }
+    e.peers[i].used = e.now
+    e.counts.sent += 1
+    e.seal_for(i, packet)
+    true
+}
+priv fn Edge.seal_for(mut e: Edge, i: u64, text: [u8]) needs { edge_seal.Crypto } {
+    let who = e.peers[i].who
+    if e.peers[i].talks.is_empty() {
+        if e.peers[i].unsent.len() >= UNSENT { let _ = e.peers[i].unsent.try_remove(0) }
+        e.peers[i].unsent.push(text.to_vec())
+        e.ask(i)
+        return ()
+    }
+    let under = fast_relay.under(who, e.address())
+    if e.peers[i].talks[0].send(e.me, under, text, e.wall, e.now) is .Some(x) { e.go(i, x) }
+}
+priv fn Edge.ask(mut e: Edge, i: u64) needs { edge_seal.Crypto } {
+    if e.peers[i].asked != 0 && e.now - e.peers[i].asked < ASK_EVERY { return () }
+    e.peers[i].asked = e.now
+    e.peers[i].asks += 1
+    // As long as the answer, so that nobody can make us send more than he sent.
+    let b: Vec<u8> = Vec.filled(KEYS_BYTES, 0u8)
+    b[0] = ASK_KEYS
+    e.go(i, b)
+}
+
+/// Brings a message to another edge: straight when that worked just now; else over the supernode, and straight too when it
+/// called on our own network. One of the two is then refused as a repeat.
+priv fn Edge.go(mut e: Edge, i: u64, body: [u8]) {
+    let (who, me) = (e.peers[i].who, e.address())
+    let straight = e.peers[i].direct_at != 0 && e.now - e.peers[i].direct_at < DIRECT_FOR
+    let to: Option<fast_relay.Endpoint> = if straight { .Some(e.peers[i].direct) } else { .None }
+    if !straight { if e.around.get_view(who) is .Some(n) { if e.now - n.heard < CALLED_FOR { to = .Some(n.at) } } }
+    if to is .Some(at) {
+        e.out.push(Out { to: at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.DIRECT, dst: who, src: me }, fast_relay.TagKey {}, body) })
+        e.peers[i].direct_sent = e.now
+        e.counts.sent_direct += 1
+    }
+    if !straight && !e.links.is_empty() && e.links[0].theirs.is_set() {
+        e.out.push(Out { to: e.links[0].at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.PACKET, dst: who, src: me }, e.links[0].theirs, body) })
+    }
+}
+
+// What comes from the network.
+
+pub fn Edge.hear(mut e: Edge, from: fast_relay.Endpoint, m: [u8]) needs { edge_seal.Crypto } {
+    let .Some(h) = fast_relay.head_at(m) else { return () }
+    let body = m[fast_relay.HEAD..m.len]
+    match h.kind {
+        fast_relay.PACKET => {
+            // Only from a supernode with which we have a link. The seal is what counts; this keeps strangers from making us work.
+            for l in e.links { if l.at == from { if fast_relay.has_tag(l.ours, m) { e.hear_edge(h, body, .None); return () } } }
+            e.counts.refused += 1
+        }
+        fast_relay.DIRECT => e.hear_edge(h, body, .Some(from)),
+        fast_relay.LINK => for i in 0..e.links.len() { if e.links[i].address == h.src && e.links[i].at == from { e.hear_link(i, h, body); return () } },
+        fast_relay.PROBED => if body.len == 16 && std.bytes.load_u64_be(body, 0) == e.nonce {
+            for i in 0..e.far.len() { if e.far[i].known.at == from { e.far[i].heard = e.now; e.far[i].us = std.num.max(e.us - std.bytes.load_u64_be(body, 8).to_i64(), 1) } }
+        },
+        fast_relay.CALL => e.hear_call(from, body, true),
+        fast_relay.CALLED => e.hear_call(from, body, false),
+        _ => (),
+    }
+}
+/// Somebody on our own network says who it is. That it is so is shown by the handshake; until then it is only a place to try.
+priv fn Edge.hear_call(mut e: Edge, from: fast_relay.Endpoint, body: [u8], answer: bool) needs { edge_seal.Crypto } {
+    if !e.discovery || body.len != edge_seal.PUBLIC + 2 { return () }
+    let .Some(p) = edge_seal.public_at(body, 0) else { return () }
+    let (who, at) = (p.address, fast_relay.Endpoint { hi: from.hi, lo: from.lo, scope: from.scope, port: std.bytes.load_u16_be(body, edge_seal.PUBLIC) })
+    if who == e.address() || !e.may(who) { return () }
+    let known = e.around.contains(who)
+    if !known && e.around.len() >= NEIGHBOURS { return () }
+    if e.peer_at.get_cloned(who) is .Some(i) { if e.peers[i].talks.is_empty() { e.take_keys(i, p) } }
+    let _ = e.around.insert(who, Neighbour { public: p, at, heard: e.now })
+    if answer { e.out.push(Out { to: at, bytes: e.call(fast_relay.CALLED) }) }
+}
+priv fn Edge.call(e: Edge, kind: u8) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(edge_seal.PUBLIC)
+    e.me.public.put(mut b)
+    b.push_u16_be(e.port)
+    fast_relay.packet(fast_relay.Head { kind, dst: edge_seal.Address {}, src: e.address() }, fast_relay.TagKey {}, b.view_of())
+}
+priv fn Edge.take_keys(mut e: Edge, i: u64, p: edge_seal.Public) needs { edge_seal.Crypto } {
+    e.peers[i].talks = [edge_seal.talk_with(e.me, p, .Edges)]
+    for x in std.mem.take(mut e.peers[i].unsent) { e.seal_for(i, x) }
+}
+
+/// An answer to somebody of whom nothing is proven: the way it came.
+priv fn Edge.back(mut e: Edge, h: fast_relay.Head, straight: Option<fast_relay.Endpoint>, body: [u8]) {
+    let head = fast_relay.Head { kind: if straight is .None { fast_relay.PACKET } else { fast_relay.DIRECT }, dst: h.src, src: h.dst }
+    if straight is .Some(at) { e.out.push(Out { to: at, bytes: fast_relay.packet(head, fast_relay.TagKey {}, body) }) }
+    else if !e.links.is_empty() && e.links[0].theirs.is_set() { e.out.push(Out { to: e.links[0].at, bytes: fast_relay.packet(head, e.links[0].theirs, body) }) }
+}
+priv fn Edge.hear_edge(mut e: Edge, h: fast_relay.Head, body: [u8], straight: Option<fast_relay.Endpoint>) needs { edge_seal.Crypto } {
+    if h.dst != e.address() || h.src == h.dst || body.len == 0 { return () }
+    if !e.may(h.src) { e.counts.refused += 1; return () }
+    if body[0] == ASK_KEYS {
+        if body.len != KEYS_BYTES { return () }
+        let b = std.bytes.Bytes.with_capacity(KEYS_BYTES)
+        b.push_byte(TELL_KEYS)
+        e.me.public.put(mut b)
+        e.back(h, straight, b.view_of())
+        return ()
+    }
+    if body[0] == TELL_KEYS {
+        // Anybody may bring the keys: only the right ones give this address.
+        if body.len != KEYS_BYTES { return () }
+        let (.Some(i), .Some(p)) = (e.peer_at.get_cloned(h.src), edge_seal.public_at(body, 1)) else { return () }
+        if p.address == h.src && e.peers[i].talks.is_empty() { e.take_keys(i, p) } else { e.counts.refused += 1 }
+        return ()
+    }
+    let known = false
+    if e.peer_at.get_cloned(h.src) is .Some(i) { known = !e.peers[i].talks.is_empty() }
+    if !known {
+        if e.tokens == 0 { return () }
+        e.tokens -= 1
+        if body[0] == edge_seal.DATA { e.back(h, straight, [NO_KEYS]); return () }
+        if body[0] != edge_seal.FIRST { return () }
+        let .Some(p) = edge_seal.who_begins(e.me, .Edges, h.src, body) else { e.counts.refused += 1; return () }
+        let .Some(i) = e.peer(h.src) else { return () }
+        if e.peers[i].talks.is_empty() { e.peers[i].talks.push(edge_seal.talk_with(e.me, p, .Edges)) }
+        for x in std.mem.take(mut e.peers[i].unsent) { e.seal_for(i, x) }
+    }
+    let .Some(i) = e.peer_at.get_cloned(h.src) else { return () }
+    let (there, back) = (fast_relay.under(h.dst, h.src), fast_relay.under(h.src, h.dst))
+    if body[0] == NO_KEYS { if e.peers[i].talks[0].renew(e.me, e.wall, e.now) is .Some(m) { e.go(i, m) }; return () }
+    if !e.peers[i].talks[0].knows(body) { if e.tokens > 0 { e.tokens -= 1; e.back(h, straight, [NO_KEYS]) }; return () }
+    let heard = e.peers[i].talks[0].hear(e.me, there, back, body, e.now)
+    let (sends, text, good): (Vec<Vec<u8>>, Vec<u8>, bool) = ([], [], false)
+    match heard {
+        .No => { e.counts.refused += 1 },
+        .Yes { send } => { sends = send; good = body[0] != edge_seal.FIRST },
+        .Text { text: t, send } => { text = t; sends = send; good = true },
+    }
+    // It came straight, it is new, and only the other one can have made it: so this way works. An answer to a handshake goes back the way it came.
+    if straight is .Some(at) { if good { e.peers[i].direct = at; e.peers[i].direct_at = e.now } }
+    for x in sends {
+        if good { e.go(i, x) } else { e.back(h, straight, x) }
+    }
+    if text.is_empty() { return () }
+    e.peers[i].used = e.now
+    // What comes out has to be from the one whose seal it was, and for us.
+    if text.len() < 40 || text[0] >> 4 != 6 || edge_seal.address_at(text, 8) != h.src || edge_seal.address_at(text, 24) != h.dst { e.counts.refused += 1; return () }
+    e.counts.received += 1
+    e.up.push(move text)
+}
+
+// Supernodes.
+
+priv fn Edge.drop_link(mut e: Edge, i: u64) needs { edge_seal.Crypto } { e.links[i].talk.close(); let _ = e.links.try_remove(i) }
+priv fn Edge.say(mut e: Edge, i: u64, text: [u8]) needs { edge_seal.Crypto } {
+    let under = fast_relay.under(e.links[i].address, e.address())
+    if !e.links[i].talk.is_up(e.now) { return () }
+    if e.links[i].talk.send(e.me, under, text, e.wall, e.now) is .Some(m) { e.link_out(i, m) }
+}
+priv fn Edge.link_out(mut e: Edge, i: u64, m: [u8]) {
+    e.out.push(Out { to: e.links[i].at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.LINK, dst: e.links[i].address, src: e.address() }, fast_relay.TagKey {}, m) })
+}
+priv fn Edge.hear_link(mut e: Edge, i: u64, h: fast_relay.Head, body: [u8]) needs { edge_seal.Crypto } {
+    let (there, back) = (fast_relay.under(h.dst, h.src), fast_relay.under(h.src, h.dst))
+    let was = e.links[i].talk.turn
+    let (sends, text): (Vec<Vec<u8>>, Vec<u8>) = ([], [])
+    match e.links[i].talk.hear(e.me, there, back, body, e.now) {
+        .No => (),
+        .Yes { send } => { sends = send },
+        .Text { text: t, send } => { text = t; sends = send },
+    }
+    for m in sends { e.link_out(i, m) }
+    if e.links[i].talk.turn != was { e.links[i].pinged = 0; e.links[i].told = 0; e.work_link(i) }
+    if text.len() == 34 && text[0] == PONG {
+        let us = std.num.max(e.us - std.bytes.load_u64_be(text, 1).to_i64(), 1)
+        e.links[i].us = if e.links[i].us == 0 { us } else { (e.links[i].us * 7 + us) / 8 }
+        e.links[i].theirs = fast_relay.tag_key_at(text, 9)
+        e.links[i].has = std.bytes.load_u64_be(text, 25)
+        e.links[i].status = text[33]
+    }
+}
+/// Keeps a link warm, and says to the first one that we are there, until it says so too.
+priv fn Edge.work_link(mut e: Edge, i: u64) needs { edge_seal.Crypto } {
+    if !e.links[i].talk.is_up(e.now) { return () }
+    if e.links[i].pinged == 0 || e.now - e.links[i].pinged >= PING_EVERY {
+        e.links[i].pinged = e.now
+        let b = std.bytes.Bytes.with_capacity(25)
+        b.push_byte(PING)
+        b.push_u64_be(e.us.to_u64())
+        e.links[i].ours.put(mut b)
+        e.say(i, b.view_of())
+    }
+    if i != 0 { return () }
+    let number = e.links[0].number
+    // It knows a later row than ours: an earlier run of us had a clock that was ahead. Go on after that one.
+    if e.links[0].status == OLD_COUNTER && e.links[0].has >= e.counter { e.counter = e.links[0].has; e.row = .None }
+    let fits = if e.row is .Some(r) { r.home == number && e.now - e.signed_at < SIGN_AGAIN } else { false }
+    if !fits {
+        e.counter = std.num.max(e.counter + 1, std.num.max(e.wall, 0).to_u64())
+        e.row = sign_row(e.me, number, e.counter)
+        e.signed_at = e.now
+        e.links[0].told = 0
+    }
+    let here = e.links[0].status == IS_HERE && e.links[0].has == e.counter
+    if here || e.links[0].told != 0 && e.now - e.links[0].told < 500 { return () }
+    e.links[0].told = e.now
+    if e.row is .Some(r) { let b: Vec<u8> = [HERE]; for x in r.bytes() { b.push(x) }; e.say(0, b) }
+}
+/// Whether the first supernode has us, and told us so.
+pub fn Edge.is_attached(e: Edge) -> bool { !e.links.is_empty() && e.links[0].status == IS_HERE && e.links[0].has == e.counter && e.counter != 0 }
+/// What is wrong with our clock, when something is.
+pub fn Edge.clock_is_wrong(e: Edge) -> bool { !e.links.is_empty() && e.links[0].status == BAD_CLOCK }
+
+priv fn Edge.probe(mut e: Edge) {
+    let n = e.far.len()
+    if n == 0 { return () }
+    // With very many, others each time.
+    let at = if n <= PROBES { 0 } else { (e.nonce ^ e.us.to_u64()) % n }
+    for k in 0..std.num.min(n, PROBES) {
+        let b = std.bytes.Bytes.with_capacity(16)
+        b.push_u64_be(e.nonce)
+        b.push_u64_be(e.us.to_u64())
+        e.out.push(Out { to: e.far[(at + k) % n].known.at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.PROBE, dst: edge_seal.Address {}, src: edge_seal.Address {} }, fast_relay.TagKey {}, b.view_of()) })
+    }
+}
+/// The closest one that answered, is not in use, and did not fail just now.
+priv fn Edge.closest(e: Edge) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..e.far.len() {
+        let f = e.far.get_view(i) ?? return .None
+        if f.heard == 0 || e.now - f.heard > PROBE_FOR || f.failed != 0 && e.now - f.failed < NOT_AGAIN { continue }
+        let used = false
+        for l in e.links { if l.number == f.known.number { used = true } }
+        if used { continue }
+        if best is .Some(b) { if e.far[b].us <= f.us { continue } }
+        best = .Some(i)
+    }
+    best
+}
+priv fn Edge.open_link(mut e: Edge, i: u64) needs { edge_seal.Crypto } {
+    let k = e.far[i].known.clone()
+    let ours = fast_relay.tag_key_at(edge_seal.random(16) ?? Vec.filled(16, 1u8), 0)
+    e.links.push(Link { number: k.number, at: k.at, address: k.public.address, talk: edge_seal.talk_with(e.me, k.public, .Link), ours, us: e.far[i].us, since: e.now })
+    let n = e.links.len() - 1
+    if e.links[n].talk.tick(e.me, true, e.wall, e.now) is .Some(m) { e.link_out(n, m) }
+}
+priv fn Edge.tick_links(mut e: Edge) needs { edge_seal.Crypto } {
+    let i: u64 = 0
+    while i < e.links.len() {
+        if e.now - std.num.max(e.links[i].talk.heard, e.links[i].since) > SILENT {
+            for k in 0..e.far.len() { if e.far[k].known.number == e.links[i].number { e.far[k].failed = e.now; e.far[k].heard = 0 } }
+            e.drop_link(i)
+            // The second one takes over at once.
+            if i == 0 { e.counts.moves += 1; if !e.links.is_empty() { e.work_link(0) } }
+        } else { i += 1 }
+    }
+    let wants = e.links.len() < 2 && e.links.len() < e.far.len()
+    if e.probed == 0 || e.now - e.probed >= if wants { 1000 } else { PROBE_EVERY } { e.probed = e.now; e.probe() }
+    while e.links.len() < 2 { if e.closest() is .Some(k) { e.open_link(k) } else { break } }
+    // A much closer one first becomes the second, and the first only when its link works: nothing is lost by a move.
+    if e.links.len() == 2 && e.links[1].talk.is_up(e.now) {
+        if is_much_closer(e.links[1].us, e.links[0].us) && e.links[1].theirs.is_set() {
+            let l = e.links[1].clone()
+            e.links[1] = e.links[0].clone()
+            e.links[0] = l
+            e.counts.moves += 1
+            e.moved = e.now
+            e.work_link(0)
+        } else if e.now - e.moved >= AFTER_MOVE { if e.closest() is .Some(k) { if is_much_closer(e.far[k].us, e.links[1].us) { e.drop_link(1); e.open_link(k) } } }
+    }
+    for i in 0..e.links.len() {
+        if e.links[i].talk.tick(e.me, true, e.wall, e.now) is .Some(m) { e.link_out(i, m) }
+        e.work_link(i)
+    }
+}
+
+/// What is due. Call it about ten times each second.
+pub fn Edge.tick(mut e: Edge) needs { edge_seal.Crypto } {
+    if e.now - e.filled >= 1000 { e.filled = e.now; e.tokens = NEW_PEERS_A_SECOND }
+    e.tick_links()
+    // Three calls soon after each other at the start: one can get lost.
+    if e.discovery && (e.calls_made == 0 || e.now - e.called >= if e.calls_made < 3 { 1000 } else { CALL_EVERY }) { e.called = e.now; e.calls_made += 1; e.calls.push(e.call(fast_relay.CALL)) }
+    let i: u64 = 0
+    while i < e.peers.len() {
+        let any = !e.peers[i].talks.is_empty()
+        if any { if e.peers[i].talks[0].tick(e.me, false, e.wall, e.now) is .Some(x) { e.go(i, x) } }
+        if e.peers[i].talks.is_empty() && !e.peers[i].unsent.is_empty() { if e.peers[i].asks < ASKS { e.ask(i) } else { e.peers[i].unsent.clear(); e.peers[i].asks = 0 } }
+        // Something came straight, and nothing went back that way for a while.
+        if any && e.peers[i].direct_at != 0 && e.now - e.peers[i].direct_at < SAY_BACK && e.now - e.peers[i].direct_sent >= SAY_BACK {
+            let under = fast_relay.under(e.peers[i].who, e.address())
+            if e.peers[i].talks[0].is_up(e.now) { if e.peers[i].talks[0].send(e.me, under, [], e.wall, e.now) is .Some(x) { e.go(i, x) } }
+        }
+        if e.now - e.peers[i].used > PEER_IDLE { e.drop_peer(i) } else { i += 1 }
+    }
+    if e.calls_made > 3 && e.now == e.called { e.around.retain() { _, n => e.now - n.heard < CALLED_FOR } }
+}
+priv fn Edge.drop_peer(mut e: Edge, i: u64) needs { edge_seal.Crypto } {
+    for k in 0..e.peers[i].talks.len() { e.peers[i].talks[k].close() }
+    let _ = e.peer_at.remove(e.peers[i].who)
+    let _ = try e.peers.swap_remove(i)
+    if i < e.peers.len() { let _ = e.peer_at.insert(e.peers[i].who, i) }
+}
+pub fn Edge.close(mut e: Edge) needs { edge_seal.Crypto } {
+    while !e.peers.is_empty() { e.drop_peer(e.peers.len() - 1) }
+    // So that the others know it at once.
+    for i in 0..e.links.len() { e.say(i, [LEAVE]) }
+    while !e.links.is_empty() { e.drop_link(0) }
+}
+
+// For who looks.
+
+@derive(std.Copy) pub struct Neighbourhood { pub address: edge_seal.Address, pub at: fast_relay.Endpoint }
+pub fn Edge.neighbours(e: Edge) -> Vec<Neighbourhood> { let out: Vec<Neighbourhood> = []; e.around.for_each() { who, n => if e.now - n.heard < CALLED_FOR { out.push(Neighbourhood { address: who, at: n.at }) } }; out }
+pub fn Edge.is_straight(e: Edge, who: edge_seal.Address) -> bool { if e.peer_at.get_cloned(who) is .Some(i) { e.peers[i].direct_at != 0 && e.now - e.peers[i].direct_at < DIRECT_FOR } else { false } }
+
+// For tests, which are in another file.
+priv fn edge_hears(mut e: Edge, h: fast_relay.Head, body: [u8], at: fast_relay.Endpoint) needs { edge_seal.Crypto } { e.hear_edge(h, body, .Some(at)) }

@@ -10,6 +10,7 @@ It is a small node for the network of Mycelium, written in Blood: it speaks the 
 | `server` | `hmycelium`: the node as a service, with its command line |
 | `services/blood_mycelium` | what other programs can call |
 | `integration_test/pair.sh` | nodes of root and of a user on one machine, tested for real |
+| `edge`, `supernode` | **the new network**, not installed yet: `hmycelium_edge` and `hmycelium_supernode`. It does not work together with Mycelium. See [what is built](docs/blood_mycelium_research/08_built.md) |
 | `performance_test/run.py` | how fast two nodes are, beside the Rust program: near, with three cores each, and far apart |
 
 ```bash
@@ -19,6 +20,7 @@ hmycelium ping <key or address>  # a message there and back
 hmycelium set interface myc0   # a network interface for all programs (root, or see the manual)
 make test                     # unit tests
 make release test-pair        # root and you, with interfaces; needs sudo
+make test-supernodes          # the new network, on this machine; needs sudo
 make performance              # how fast it is, beside the Rust program; needs Podman
 ```
 
