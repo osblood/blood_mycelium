@@ -59,7 +59,7 @@ data = [158, 246, 363]
 **The kernel cannot look inside QUIC.** Between supernodes today everything is in one encrypted stream, also the addresses. For XDP the head has to be outside it. So data goes in plain UDP with its own head, and QUIC stays beside it, on the same port, for everything else.
 
 - What is in the packets stays sealed from edge to edge.
-- But who listens on the line between two supernodes can see which addresses talk. Hiding them with the key of the link looks possible at a cost of some tens of ns. Not tried.
+- The addresses in the head are covered with the key of the line, so who listens there does not see who talks. That costs about 260 ns for each packet: see [What is built](08_built.md).
 - Packets can then be lost or come twice, as on any network. TCP and our messages handle that.
 
 It works on Linux only, and needs root once, at the start. Most cards for servers support it; rented virtual machines differ, and there the ordinary program does the work. That one can become faster too, by taking many packets at once (GSO): not tried here.

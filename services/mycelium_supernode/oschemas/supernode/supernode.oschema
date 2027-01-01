@@ -1,0 +1,83 @@
+# mycelium_supernode.supernode — one of the machines that pass packets on
+
+# A supernode as all agree on it
+Supernode = {
+  number:    u32  # 0 to 65000
+  key:       str  # its public key, 128 hex digits
+  endpoint:  str  # where it is reached, such as 203.0.113.7:9660 or [2001:db8::7]:9660
+  area:      str  # for people, such as europe; "" = not said
+}
+
+# What the supernode is told to do. It is kept, and used at each start
+Settings = {
+  on:          bool
+  port:        u16          # its port (UDP), the one that stands in the list
+  fast:        [str]        # network interfaces where the kernel passes packets on (XDP); needs root on Linux. [] = the program does it
+  supernodes:  [Supernode]  # all that there are, with this one
+}
+
+# A network interface where the kernel does the work
+FastInterface = {
+  name:       str
+  on:         bool
+  in_driver:  bool  # false = after the driver, which is slower
+  trouble:    str   # "" = nothing
+}
+
+# Who this supernode is, and whether all goes well
+Status = {
+  on:          bool
+  key:         str    # its public key, 128 hex digits: for the list
+  address:     str
+  number?:     u32    # ?=it is not on the list, so it does nothing
+  port?:       u16    # ?=off
+  edges_here:  u32    # machines with a link to this one
+  edges_all:   u64    # machines it knows the place of
+  links:       u32    # other supernodes that answer
+  others:      u32    # other supernodes on the list
+  all_told:    bool   # each other one knows all machines that are here
+  fast:        [FastInterface]
+  trouble:     str    # "" = all goes well
+}
+
+SupernodeLink = {
+  number:    u32
+  endpoint:  str
+  area:      str
+  up:        bool
+  told:      bool  # it knows all machines that are here
+}
+
+# Packets since it was switched on
+Traffic = {
+  by_program:  u64  # passed on
+  by_kernel:   u64  # passed on
+  to_program:  u64  # that the kernel left to the program
+  bad:         u64  # from nobody we know, or changed
+  lost:        u64  # for a machine that is nowhere
+  too_far:     u64  # passed on too many times
+  rows_in:     u64  # places of machines, told by others
+  rows_bad:    u64  # of those, false
+  rows_out:    u64  # places of machines, told to others
+}
+
+# Where a machine is
+EdgePlace = {
+  address:    str
+  supernode:  u32
+  here:       bool  # at this one
+}
+
+service Supernodes {
+  version:     "0.1.0"
+  description: "A supernode: it knows where every machine of the network is, and passes their sealed packets on."
+
+  status_get()                             -> Status           @auth(public)              @readonly # who it is, how many machines it knows, and what is wrong if anything
+  settings_get()                           -> Settings         @auth("mycelium.settings") @readonly # what it was told to do
+  settings_set(settings: Settings)         -> Status           @auth("mycelium.settings")           # keep these and use them now; links only go down when port, fast or on change
+  supernodes_set(supernodes: [Supernode])  -> Status           @auth("mycelium.settings")           # the whole list, in place of the one of before; links that are still on it stay up
+
+  supernode_list()                         -> [SupernodeLink]  @auth("mycelium.look")     @readonly # all other supernodes
+  edge_find(address: str)                  -> EdgePlace        @auth("mycelium.look")     @readonly # at which supernode a machine is
+  traffic_get()                            -> Traffic          @auth("mycelium.look")     @readonly # what was passed on, and what was not
+}

@@ -10,7 +10,7 @@ It is a small node for the network of Mycelium, written in Blood: it speaks the 
 | `server` | `hmycelium`: the node as a service, with its command line |
 | `services/blood_mycelium` | what other programs can call |
 | `integration_test/pair.sh` | nodes of root and of a user on one machine, tested for real |
-| `edge`, `supernode` | **the new network**, not installed yet: `hmycelium_edge` and `hmycelium_supernode`. It does not work together with Mycelium. See [what is built](docs/blood_mycelium_research/08_built.md) |
+| `edge`, `supernode` | **the new network**, two services, not installed yet: `hmycelium_edge` and `hmycelium_supernode`. It does not work together with Mycelium. See [how to use it](docs/blood_mycelium_manual/13_supernodes.md) and [what is built](docs/blood_mycelium_research/08_built.md) |
 | `performance_test/run.py` | how fast two nodes are, beside the Rust program: near, with three cores each, and far apart |
 
 ```bash

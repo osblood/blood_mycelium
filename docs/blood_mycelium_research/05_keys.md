@@ -33,7 +33,7 @@ The fixed keys prove who it is. With them the two edges make a new key for each 
 
 ## What a supernode and XDP can do
 
-XDP reads the head in front: to whom, from whom. Then it puts on a new outer head and sends. The sealed part goes by as bytes.
+XDP takes the cover off the head in front, and reads it: to whom, from whom. Then it puts on a new outer head and sends. The sealed part goes by as bytes.
 
 | A bad supernode, or a fault in XDP | What happens |
 |---|---|

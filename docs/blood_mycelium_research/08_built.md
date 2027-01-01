@@ -1,31 +1,22 @@
 # What is built
 
-**Two apps, `hmycelium_edge` and `hmycelium_supernode`. They work together on one machine, each in a network of its own. They are not installed anywhere yet, and the old `hmycelium` is not touched.**
+**Two services, `hmycelium_edge` and `hmycelium_supernode`. They work together on one machine, each in a network of its own. They are not installed anywhere yet, and the old `hmycelium` is not touched.**
 
 | Library | What it does |
 |---|---|
 | `edge_seal` | who a node is, and the seal between two |
 | `fast_relay` | the fast router: its rules in Blood and in the kernel |
 | `supernode_net` | what an edge and a supernode do, without sockets, so that whole networks run in one test |
-| `node_program` | socket, clock, files |
+| `node_program` | what both services share: socket, clock, what they keep, the list |
 
 ## Try it
 
 ```bash
 make supernodes             # builds both
-make test-supernodes        # a minute, needs sudo
-
-hmycelium_supernode key --secret s1.secret      # its key and address; makes the secret
-hmycelium_supernode run --secret s1.secret --list supernodes.txt --fast eth0
-hmycelium_edge run --secret my.secret --list supernodes.txt
+make test-supernodes        # needs sudo
 ```
 
-`supernodes.txt` has one supernode on a line: number, key, endpoint, area. Without a list an edge only finds others on its own network.
-
-```text
-1 9f3c... 203.0.113.7:9660 europe
-2 51ab... 198.51.100.4:9660 asia
-```
+How to use them is in the manual, chapter *The network of supernodes*. They are Hero services as all others: methods with a schema, called through hero_router, and run by hero_proc.
 
 ## What an edge does
 
@@ -41,10 +32,12 @@ With the real apps, on one machine:
 | Test | Result |
 |---|---|
 | Three edges in one house, no internet, one starts again | it finds the others in about a second |
-| A supernode is killed while two edges talk | they go on after 1.8 to 2.7 s, in six runs |
-| Internet is away and comes back | all have two supernodes again after 6.6 s |
-| A list of who may come in | who is on it comes in, another one does not |
-| Listening between the edges | the text is not seen there, and it is seen on the machine that sends it |
+| A supernode is killed while two edges talk | they go on after 1.8 to 2.7 s, in eight runs |
+| Internet is away and comes back | all have two supernodes again after about 7 s |
+| A list of who may come in, changed while it runs | who is on it comes in, another one does not. Taken off it, that one is out at once |
+| Listening on the lines | no text, no address and no key is seen there. On the machine itself they are seen, so the test does look |
+| A new list with a third supernode, while two edges talk | no packet is lost |
+| Both under hero_proc, and called as JSON through hero_router | they start, keep their settings and key, and leave nothing when they stop |
 | Kernel and app, 200,000 packets, right and wrong ones | the same decision each time |
 
 In a simulation:
@@ -54,6 +47,33 @@ In a simulation:
 | An edge moves to a closer supernode | no packet is lost |
 | A network that loses 15%, with supernodes that stop and start, 60 different runs | all supernodes agree at the end |
 | A supernode that lies | refused |
+
+## The addresses are hidden
+
+**Who listens on the line to a supernode, or between two, does not see which addresses talk.** The head of each packet is covered with the key of that line: both addresses, and the number of the session. Each supernode takes the cover off, looks where it goes, and puts on that of the next line.
+
+What it costs, in the kernel for one packet, without looking in the tables:
+
+```chart
+type = "bar"
+title  = "Processor time for the head of one packet, ns (lower is better)"
+height = 300
+x      = ["Checked only, as before", "Addresses covered", "And the session number (chosen)", "The same with ChaCha20"]
+
+[[series]]
+name = "ns"
+data = [65, 192, 324, 397]
+```
+
+For the whole work of a supernode, one packet went from about 0.34 to 0.59 µs: some 1.7 million packets a second on one core. The machine was busy, so these are the best of many runs.
+
+It still shows:
+
+- the IP addresses of the machines, how much they send, and when;
+- the sealed part. It is the same bytes on each line, so who listens in two places can see that a packet is the same one;
+- on your own network, where packets go straight: there the head is open.
+
+A supernode itself sees the addresses, as it has to know where to send.
 
 ## At full size
 
@@ -70,8 +90,8 @@ In a simulation:
 - **A supernode that starts has to check a million signatures: about two minutes on one core** (calculated). More cores, or keeping the table on disk, makes that short.
 - **We do not know yet whether XDP is faster in the whole path.** There and back took 175 to 277 µs with the kernel, and 123 to 261 µs with the app. One TCP connection had 394 to 584 Mbit/s with the kernel, and 541 to 1,355 with the app. Large builds of others ran on the machine during some of these tests, so the numbers cannot be compared. It has to be measured again on a quiet machine, and with real cards.
 - The edge is one thread, and seals one packet at a time. So it is probably the edge that limits the speed.
-- In a container, Linux lets packets of XDP wait unless the other end of the virtual cable has a program too: run `hmycelium_supernode cable --at NAME` on the machine.
+- In a container, Linux lets packets of XDP wait unless the other end of the virtual cable has a program too: run `hmycelium_supernode cable NAME` on the machine.
 - The kernel does IPv4 between supernodes. Over IPv6 the app does it, and that was not tested with real sockets.
 - Anybody can connect to a supernode. There is no list of edges.
-- Who listens between supernodes sees which addresses talk, and when.
+- Messages between services, as the old `hmycelium` has them, are not in the edge. Programs use normal IPv6 over its interface.
 - Not tested: two real machines, real network cards, and edges behind a home router.

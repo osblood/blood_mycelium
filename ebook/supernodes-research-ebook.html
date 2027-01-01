@@ -1040,7 +1040,7 @@ body.ev-open { overflow: hidden; }
 <p><strong>The kernel cannot look inside QUIC.</strong> Between supernodes today everything is in one encrypted stream, also the addresses. For XDP the head has to be outside it. So data goes in plain UDP with its own head, and QUIC stays beside it, on the same port, for everything else.</p>
 <ul>
 <li>What is in the packets stays sealed from edge to edge.</li>
-<li>But who listens on the line between two supernodes can see which addresses talk. Hiding them with the key of the link looks possible at a cost of some tens of ns. Not tried.</li>
+<li>The addresses in the head are covered with the key of the line, so who listens there does not see who talks. That costs about 260 ns for each packet: see <a href="#page-7">What is built</a>.</li>
 <li>Packets can then be lost or come twice, as on any network. TCP and our messages handle that.</li>
 </ul>
 <p>It works on Linux only, and needs root once, at the start. Most cards for servers support it; rented virtual machines differ, and there the ordinary program does the work. That one can become faster too, by taking many packets at once (GSO): not tried here.</p>
@@ -1095,7 +1095,7 @@ body.ev-open { overflow: hidden; }
 </table></div>
 <p>&quot;Fresh&quot; does not make it weaker or dependent on somebody: no third one takes part, and who does not have the fixed key cannot finish the handshake.</p>
 <h2 id="sec-23">What a supernode and XDP can do</h2>
-<p>XDP reads the head in front: to whom, from whom. Then it puts on a new outer head and sends. The sealed part goes by as bytes.</p>
+<p>XDP takes the cover off the head in front, and reads it: to whom, from whom. Then it puts on a new outer head and sends. The sealed part goes by as bytes.</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -1253,7 +1253,7 @@ body.ev-open { overflow: hidden; }
 <td>made; both decide the same</td>
 </tr>
 <tr>
-<td>5. The two apps</td>
+<td>5. The two apps, as Hero services with methods and a command line</td>
 <td>made, not installed anywhere. See <a href="#page-7">What is built</a></td>
 </tr>
 <tr>
@@ -1269,7 +1269,7 @@ body.ev-open { overflow: hidden; }
 <td>to do, before it carries what matters</td>
 </tr>
 <tr>
-<td>9. As a Hero service: hero_proc, methods, messages between services</td>
+<td>9. Messages between services</td>
 <td>to do, before it can take the place of <code>hmycelium</code></td>
 </tr>
 </tbody>
@@ -1279,9 +1279,14 @@ body.ev-open { overflow: hidden; }
 <li>It is our own network. It does not work together with the old one, and we install it on our own machines.</li>
 <li>Supernodes agree together on a new supernode. The Blood ledger will hold their list and the votes.</li>
 <li>Sealed at the source, opened at the destination, and XDP between the supernodes.</li>
+<li>The lines do not show which addresses talk. It was measured first, and then built.</li>
 </ul>
 <h2 id="sec-32">To decide</h2>
-<p><strong>May the line between supernodes show which addresses talk?</strong> It makes XDP simple. Advice: hide them, and measure first what that costs.</p>
+<ul>
+<li>Which second machine is there for the test between two real ones?</li>
+<li>How large a share of the votes does a new supernode need? Advice: two thirds.</li>
+<li>Who writes the ledger first, and is its DNS the source of names?</li>
+</ul>
 <h2 id="sec-33">Run it again</h2>
 <pre><code class="language-bash"><span class="hl" style="--l:#323232;--d:#c0c5ce">research</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">supernode</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">lab</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">sh </span><span class="hl" style="--l:#0086b3;--d:#d08770">3 </span><span class="hl" style="--l:#323232;--d:#c0c5ce">net     </span><span class="hl" style="--l:#969896;--d:#65737e"># the whole path, 60 seconds, needs sudo</span>
 <span class="hl" style="--l:#323232;--d:#c0c5ce">research</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">supernode</span><span class="hl" style="--l:#323232;--d:#c0c5ce">/</span><span class="hl" style="--l:#323232;--d:#c0c5ce">lab</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">sh </span><span class="hl" style="--l:#0086b3;--d:#d08770">2 </span><span class="hl" style="--l:#a71d5d;--d:#b48ead">time    </span><span class="hl" style="--l:#969896;--d:#65737e"># the time for one packet</span>
@@ -1293,7 +1298,7 @@ body.ev-open { overflow: hidden; }
 </section>
 <section class="doc-page" id="page-7" data-title="What is built">
 <h1 id="sec-34">What is built</h1>
-<p><strong>Two apps, <code>hmycelium_edge</code> and <code>hmycelium_supernode</code>. They work together on one machine, each in a network of its own. They are not installed anywhere yet, and the old <code>hmycelium</code> is not touched.</strong></p>
+<p><strong>Two services, <code>hmycelium_edge</code> and <code>hmycelium_supernode</code>. They work together on one machine, each in a network of its own. They are not installed anywhere yet, and the old <code>hmycelium</code> is not touched.</strong></p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -1316,21 +1321,14 @@ body.ev-open { overflow: hidden; }
 </tr>
 <tr>
 <td><code>node_program</code></td>
-<td>socket, clock, files</td>
+<td>what both services share: socket, clock, what they keep, the list</td>
 </tr>
 </tbody>
 </table></div>
 <h2 id="sec-35">Try it</h2>
 <pre><code class="language-bash"><span class="hl" style="--l:#323232;--d:#c0c5ce">make supernodes             </span><span class="hl" style="--l:#969896;--d:#65737e"># builds both</span>
-<span class="hl" style="--l:#323232;--d:#c0c5ce">make test</span><span class="hl" style="--l:#323232;--d:#c0c5ce">-</span><span class="hl" style="--l:#323232;--d:#c0c5ce">supernodes        </span><span class="hl" style="--l:#969896;--d:#65737e"># a minute, needs sudo</span>
-
-<span class="hl" style="--l:#323232;--d:#c0c5ce">hmycelium_supernode key </span><span class="hl" style="--l:#323232;--d:#c0c5ce">--</span><span class="hl" style="--l:#323232;--d:#c0c5ce">secret s1</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">secret      </span><span class="hl" style="--l:#969896;--d:#65737e"># its key and address; makes the secret</span>
-<span class="hl" style="--l:#323232;--d:#c0c5ce">hmycelium_supernode run </span><span class="hl" style="--l:#323232;--d:#c0c5ce">--</span><span class="hl" style="--l:#323232;--d:#c0c5ce">secret s1</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">secret </span><span class="hl" style="--l:#323232;--d:#c0c5ce">--</span><span class="hl" style="--l:#323232;--d:#c0c5ce">list supernodes</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">txt </span><span class="hl" style="--l:#323232;--d:#c0c5ce">--</span><span class="hl" style="--l:#323232;--d:#c0c5ce">fast eth0</span>
-<span class="hl" style="--l:#323232;--d:#c0c5ce">hmycelium_edge run </span><span class="hl" style="--l:#323232;--d:#c0c5ce">--</span><span class="hl" style="--l:#323232;--d:#c0c5ce">secret my</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">secret </span><span class="hl" style="--l:#323232;--d:#c0c5ce">--</span><span class="hl" style="--l:#323232;--d:#c0c5ce">list supernodes</span><span class="hl" style="--l:#323232;--d:#c0c5ce">.</span><span class="hl" style="--l:#63a35c;--d:#bf616a">txt</span></code></pre>
-<p><code>supernodes.txt</code> has one supernode on a line: number, key, endpoint, area. Without a list an edge only finds others on its own network.</p>
-<pre><code class="language-text">1 9f3c... 203.0.113.7:9660 europe
-2 51ab... 198.51.100.4:9660 asia
-</code></pre>
+<span class="hl" style="--l:#323232;--d:#c0c5ce">make test</span><span class="hl" style="--l:#323232;--d:#c0c5ce">-</span><span class="hl" style="--l:#323232;--d:#c0c5ce">supernodes        </span><span class="hl" style="--l:#969896;--d:#65737e"># needs sudo</span></code></pre>
+<p>How to use them is in the manual, chapter <em>The network of supernodes</em>. They are Hero services as all others: methods with a schema, called through hero_router, and run by hero_proc.</p>
 <h2 id="sec-36">What an edge does</h2>
 <ol>
 <li>It calls on its own network, and measures how far each supernode is.</li>
@@ -1354,19 +1352,27 @@ body.ev-open { overflow: hidden; }
 </tr>
 <tr>
 <td>A supernode is killed while two edges talk</td>
-<td>they go on after 1.8 to 2.7 s, in six runs</td>
+<td>they go on after 1.8 to 2.7 s, in eight runs</td>
 </tr>
 <tr>
 <td>Internet is away and comes back</td>
-<td>all have two supernodes again after 6.6 s</td>
+<td>all have two supernodes again after about 7 s</td>
 </tr>
 <tr>
-<td>A list of who may come in</td>
-<td>who is on it comes in, another one does not</td>
+<td>A list of who may come in, changed while it runs</td>
+<td>who is on it comes in, another one does not. Taken off it, that one is out at once</td>
 </tr>
 <tr>
-<td>Listening between the edges</td>
-<td>the text is not seen there, and it is seen on the machine that sends it</td>
+<td>Listening on the lines</td>
+<td>no text, no address and no key is seen there. On the machine itself they are seen, so the test does look</td>
+</tr>
+<tr>
+<td>A new list with a third supernode, while two edges talk</td>
+<td>no packet is lost</td>
+</tr>
+<tr>
+<td>Both under hero_proc, and called as JSON through hero_router</td>
+<td>they start, keep their settings and key, and leave nothing when they stop</td>
 </tr>
 <tr>
 <td>Kernel and app, 200,000 packets, right and wrong ones</td>
@@ -1397,7 +1403,19 @@ body.ev-open { overflow: hidden; }
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-38">At full size</h2>
+<h2 id="sec-38">The addresses are hidden</h2>
+<p><strong>Who listens on the line to a supernode, or between two, does not see which addresses talk.</strong> The head of each packet is covered with the key of that line: both addresses, and the number of the session. Each supernode takes the cover off, looks where it goes, and puts on that of the next line.</p>
+<p>What it costs, in the kernel for one packet, without looking in the tables:</p>
+<figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;Processor time for the head of one packet, ns (lower is better)&quot; height = 300 x = [&quot;Checked only, as before&quot;, &quot;Addresses covered&quot;, &quot;And the session number (chosen)&quot;, &quot;The same with ChaCha20&quot;] [[series]] name = &quot;ns&quot; data = [65, 192, 324, 397]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;Processor time for the head of one packet, ns (lower is better)&quot; height = 300 x = [&quot;Checked only, as before&quot;, &quot;Addresses covered&quot;, &quot;And the session number (chosen)&quot;, &quot;The same with ChaCha20&quot;] [[series]] name = &quot;ns&quot; data = [65, 192, 324, 397]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">Processor time for the head of one packet, ns (lower is better)</text><line x1="40" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="40" y1="265.5" x2="704" y2="265.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="269.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">100</text><line x1="40" y1="193" x2="704" y2="193" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="197" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">200</text><line x1="40" y1="120.5" x2="704" y2="120.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="124.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">300</text><line x1="40" y1="48" x2="704" y2="48" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="52" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">400</text><text x="123" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Checked only, as before</text><text x="289" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Addresses covered</text><text x="455" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">And the session number</text><text x="455" y="367" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">(chosen)</text><text x="621" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">The same with ChaCha20</text><rect x="56.6" y="290.9" width="122.2" height="47.1" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="117.7" y="285.9" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">65</text><rect x="222.6" y="198.8" width="122.2" height="139.2" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="283.7" y="193.8" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">192</text><rect x="388.6" y="103.1" width="122.2" height="234.9" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="449.7" y="98.1" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">324</text><rect x="554.6" y="50.2" width="122.2" height="287.8" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="615.7" y="45.2" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">397</text></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;Processor time for the head of one packet, ns (lower is better)&quot; height = 300 x = [&quot;Checked only, as before&quot;, &quot;Addresses covered&quot;, &quot;And the session number (chosen)&quot;, &quot;The same with ChaCha20&quot;] [[series]] name = &quot;ns&quot; data = [65, 192, 324, 397]</figcaption></figure>
+<p>For the whole work of a supernode, one packet went from about 0.34 to 0.59 µs: some 1.7 million packets a second on one core. The machine was busy, so these are the best of many runs.</p>
+<p>It still shows:</p>
+<ul>
+<li>the IP addresses of the machines, how much they send, and when;</li>
+<li>the sealed part. It is the same bytes on each line, so who listens in two places can see that a packet is the same one;</li>
+<li>on your own network, where packets go straight: there the head is open.</li>
+</ul>
+<p>A supernode itself sees the addresses, as it has to know where to send.</p>
+<h2 id="sec-39">At full size</h2>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
 <tr>
@@ -1428,15 +1446,15 @@ body.ev-open { overflow: hidden; }
 </tr>
 </tbody>
 </table></div>
-<h2 id="sec-39">What is not good yet</h2>
+<h2 id="sec-40">What is not good yet</h2>
 <ul>
 <li><strong>A supernode that starts has to check a million signatures: about two minutes on one core</strong> (calculated). More cores, or keeping the table on disk, makes that short.</li>
 <li><strong>We do not know yet whether XDP is faster in the whole path.</strong> There and back took 175 to 277 µs with the kernel, and 123 to 261 µs with the app. One TCP connection had 394 to 584 Mbit/s with the kernel, and 541 to 1,355 with the app. Large builds of others ran on the machine during some of these tests, so the numbers cannot be compared. It has to be measured again on a quiet machine, and with real cards.</li>
 <li>The edge is one thread, and seals one packet at a time. So it is probably the edge that limits the speed.</li>
-<li>In a container, Linux lets packets of XDP wait unless the other end of the virtual cable has a program too: run <code>hmycelium_supernode cable --at NAME</code> on the machine.</li>
+<li>In a container, Linux lets packets of XDP wait unless the other end of the virtual cable has a program too: run <code>hmycelium_supernode cable NAME</code> on the machine.</li>
 <li>The kernel does IPv4 between supernodes. Over IPv6 the app does it, and that was not tested with real sockets.</li>
 <li>Anybody can connect to a supernode. There is no list of edges.</li>
-<li>Who listens between supernodes sees which addresses talk, and when.</li>
+<li>Messages between services, as the old <code>hmycelium</code> has them, are not in the edge. Programs use normal IPv6 over its interface.</li>
 <li>Not tested: two real machines, real network cards, and edges behind a home router.</li>
 </ul>
 
@@ -1482,8 +1500,9 @@ body.ev-open { overflow: hidden; }
 <nav class="page-toc" id="toc-7"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-35">Try it</a>
 <a class="toc-link toc-l2" href="#sec-36">What an edge does</a>
 <a class="toc-link toc-l2" href="#sec-37">What was tested</a>
-<a class="toc-link toc-l2" href="#sec-38">At full size</a>
-<a class="toc-link toc-l2" href="#sec-39">What is not good yet</a>
+<a class="toc-link toc-l2" href="#sec-38">The addresses are hidden</a>
+<a class="toc-link toc-l2" href="#sec-39">At full size</a>
+<a class="toc-link toc-l2" href="#sec-40">What is not good yet</a>
 </nav>
 
         </aside>

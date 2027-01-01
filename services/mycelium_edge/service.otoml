@@ -1,0 +1,17 @@
+O:
+format      = "hero.service/1"
+name        = "mycelium_edge"
+title       = "Mycelium Edge"
+line        = "Brings this machine into the network of supernodes"
+description = "The machine gets one IPv6 address for ever, which belongs to its keys. Machines on the same network find each other and talk straight, all others over the closest supernode. What is sent is sealed on the one machine and opened on the other, and who listens on the way does not see who talks with whom."
+status      = "construction"
+tags        = []
+
+[[programs]]
+name = "hmycelium_edge"
+kind = "daemon"
+dir  = "edge"
+line = "The edge (--server) and the command line."
+
+[run]
+args = ["--server"]

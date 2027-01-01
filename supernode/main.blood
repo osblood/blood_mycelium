@@ -1,110 +1,96 @@
-/// A supernode: it knows where every edge is, and passes sealed packets on. It can open none of them.
+/// The wiring of the program: the loop, the server for calls, and the commands. The standard commands are in the library `command_line`.
 namespace hmycelium_supernode
 
-priv const HELP: str = "hmycelium_supernode: passes sealed packets between edges
+priv const NAME: str = "mycelium_supernode"
+pub const VERSION: str = "0.1.0"
+priv const ABOUT: str = "Passes sealed packets between machines"
 
-  key --secret FILE         the public key and the address; the secret is made when it is not there
-  run --secret FILE --list FILE [--port 9660] [--fast IF,IF] [--say SECONDS]
-      --list    the supernodes, one on a line: NUMBER KEY ENDPOINT [AREA]. This one stands in it too. It is read again when it changes
-      --fast    let the kernel do the work (XDP) at these network interfaces. Needs root
-      --say     how it goes, each so many seconds
-  cable --at IF,IF          only for a supernode in a container, with --fast: run this on the machine, at the other ends of its
-                            virtual cables (veth). Without it Linux lets packets wait there for up to a second. Needs root
+priv const OWN: str = "
+  status [--json]           who this supernode is, and whether all goes well
+  supernodes                all other supernodes
+  supernodes FILE           take this list, one on a line: NUMBER KEY ENDPOINT [AREA]. This one stands in it too
+  find ADDRESS              at which supernode a machine is
+  traffic [--json]          what was passed on, and what was not
+  settings                  what the supernode was told to do
+  set NAME VALUE            change one: on, port, fast. fast is a list: eth0,eth1, or - for none
+
+For root, with a supernode in a container that has `fast`: run this on the machine, at the other
+ends of its virtual cables. Without it Linux lets packets wait there for up to a second:
+  cable NAME,NAME
 "
-priv const PORT: u16 = 9660
+/// `COMMIT` is in `stamp.blood`, which `make` writes.
+priv fn about(carried: rpcbin.Carried) -> command_line.About needs { std.sys.Env } { command_line.About { name: node_program.service_name(NAME), version: VERSION, line: ABOUT, commit: COMMIT, own: OWN, carried: carried.clone() } }
+
+priv layer App(owner: Vec<u8>): rpcbin.Handler needs { Desk } {
+    fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
+        provide { rpcbin.Caller.Is(who), hmycelium_supernode.supernode.SupernodeApi.Live } { rpc_dispatch(index, who, params)? }
+    }
+    fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } { rpcbin.no_stream()? }
+    fn own_session(session: Vec<u8>) -> Option<rpcbin.SessionInfo> fails { rpcbin.Fault } { if node_program.is_same(session, owner) { .Some(rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: session.clone() }, box: true, ends_at: rpcbin.Time { secs: 253402300799 } }) } else { .None } }
+    fn may_wait(index: u64) -> bool { // Changes wait for the loop.
+        index == 2 || index == 3 }
+}
+
+priv fn listen(server: rpcbin.Server, owner: Vec<u8>, watch: std.sys.SignalWatcher) -> u8
+    needs { std.os.Libc, Desk, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    let bus = rpcbin.Bus.new()
+    defer rpcbin.Bus.close(move bus)
+    provide { App(owner) } { rpcbin.serve_until_told(server, bus, watch) }
+}
+/// The loop beside the server, and its end after that.
+priv fn run(server: rpcbin.Server, owner: Vec<u8>, me: edge_seal.Identity, board: std.sync.Mutex<Board>, watch: std.sys.SignalWatcher) -> u8
+    needs { std.os.Libc, Desk, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    scope {
+        let t = fork { turn(me, board) }
+        let code = listen(server, owner, watch)
+        std.tasks.Task.cancel(move t)
+        code
+    }
+}
+priv fn live(server: rpcbin.Server, folder: str, owner: Vec<u8>, me: edge_seal.Identity, board: view std.sync.Mutex<Board>, watch: std.sys.SignalWatcher) -> u8
+    needs { std.os.Libc, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    provide { Desk.On(folder, board) } { run(server, owner, me, board, watch) }
+}
+priv fn attend(server: rpcbin.Server, folder: str) -> u8
+    needs { std.os.Libc, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    fails { rpcbin.Fault, std.sys.IoError }
+{
+    // Before the first task: a thread that is there already would not hold the signal back.
+    let watch = rpcbin.stop_signals()?
+    defer { std.sys.Signals.close(move watch) ?? () }
+    let first = node_program.kept(folder, first_settings())?
+    let _ = plan(first)?
+    let secret = node_program.kept_secret(folder)?
+    let .Some(me) = edge_seal.identity_of(secret) else { fail node_program.broken("the secret is no secret of a node") }
+    std.sys.Stdio.eprintln("${server.service}: ${me.public.address.text()}")
+    let board = std.sync.Mutex.new(Board { settings: first })
+    defer { let _ = std.sync.Mutex.into_inner(move board) }
+    live(server, folder, node_program.owner_session(secret), me, board, watch)
+}
+/// `--server`: until it is told to stop.
+priv fn serve(about: command_line.About) -> u8
+    needs { std.os.Libc, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks }
+{
+    let name = about.name.clone()
+    let folder = node_program.folder_of(name)
+    let server = rpcbin.Server { path: rpcbin.socket_of(name), router: rpcbin.router(), service: name.clone(), version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(name), carried: about.carried.clone() }
+    try { std.sys.Fs.make_dir_all(folder)?; attend(server, folder)? } catch {
+        rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 },
+        std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("$name: $kind"); 1 },
+    }
+}
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
-        if args.is_empty() || args[0] == "--help" { print(HELP); return 0 }
-        try { go(args)?; 0 } catch { node_program.Wrong { why } => { std.sys.Stdio.eprintln("hmycelium_supernode: $why"); 2 } }
+        let about = about(provide { Inside } { carried() })
+        // First the standard commands: none of them makes a file.
+        if command_line.standard(about, args) is .Some(code) { return code }
+        if args == ["--server"] { return provide { std.sys.Signals.Live, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires } { serve(about) } }
+        if !args.is_empty() && args[0] == "cable" { return provide { std.sys.Signals.Live, fast_relay.Kernel } { cable(about.name, args) } }
+        call(about.name, args)
     }
-}
-priv fn print(t: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str(t)) catch { std.sys.IoError { .. } => () } }
-
-priv fn go(args: Vec<str>) needs { std.sys.Host, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires } fails { node_program.Wrong } {
-    let w = node_program.words_of(args, [])?
-    if w.command == "cable" { return cable(w)? }
-    let .Some(secret) = w.named.lookup("--secret") else { fail node_program.Wrong { why: "--secret FILE is needed" } }
-    let me = node_program.identity_from(secret)?
-    match w.command {
-        "key" => print("${me.public.text()} ${me.public.address.text()}\n"),
-        "run" => run(me, w)?,
-        _ => fail node_program.Wrong { why: "${w.command}: what is this? See --help" },
-    }
-}
-
-priv fn number_in(list: Vec<supernode_net.Known>, me: edge_seal.Identity) -> Option<u32> { for k in list { if k.public.address == me.public.address { return .Some(k.number) } }; .None }
-
-priv fn run(me: edge_seal.Identity, w: node_program.Words) needs { std.sys.Host, edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires } fails { node_program.Wrong } {
-    let .Some(path) = w.named.lookup("--list") else { fail node_program.Wrong { why: "--list FILE is needed" } }
-    let list = node_program.list_from(path)?
-    let .Some(number) = number_in(list, me) else { fail node_program.Wrong { why: "this key is not in $path" } }
-    let port = if w.named.lookup("--port") is .Some(t) { (node_program.number_in(t, 65535) ?? 0).to_u16() } else { PORT }
-    if port == 0 { fail node_program.Wrong { why: "--port is a number from 1 to 65535" } }
-    let say = if w.named.lookup("--say") is .Some(t) { (node_program.number_in(t, 86400) ?? 0).to_i64() } else { 0 }
-    let fd = node_program.Udp.open(port.to_i32())
-    if fd < 0 { fail node_program.Wrong { why: "port $port: cannot be used ($fd)" } }
-    let s = supernode_net.super_of(me, number, node_program.table_key(), node_program.Udp.wall(), node_program.Udp.us() / 1000)
-    let kernel: i64 = 0
-    if w.named.lookup("--fast") is .Some(names) {
-        let .Some(k) = edge_seal.random(16) else { fail node_program.Wrong { why: "no random numbers" } }
-        kernel = fast_relay.kernel_open(k, number, port)
-        if kernel < 0 { fail node_program.Wrong { why: "--fast: the kernel does not take it ($kernel). Is this root, on Linux 5.18 or later?" } }
-        s.relay.tells = true
-        for n in names.split(",") {
-            let how = fast_relay.kernel_attach(kernel, n, false)
-            if how < 0 { fail node_program.Wrong { why: "--fast $n: cannot be used ($how)" } }
-            print("$n: ${if how == 1 { "in the driver" } else { "behind the driver, which is slower" }}\n")
-        }
-    }
-    s.set_known(list)
-    print("supernode $number, ${me.public.address.text()}, port $port\n")
-    node_program.Udp.begin()
-    let poll = mycelium_node.Wires.poll_new()
-    let _ = mycelium_node.Wires.watch(poll, fd, 1, 0)
-    let (room, tokens): (Vec<u8>, Vec<u8>) = (Vec.filled(node_program.ROOM, 0u8), Vec.filled(64, 0u8))
-    let (ticked, said, looked, was): (i64, i64, i64, str) = (0, 0, 0, "")
-    while node_program.Udp.stopped() == 0 {
-        let _ = mycelium_node.Wires.wait(poll, mut tokens, std.num.clamp(100 - (node_program.Udp.us() / 1000 - ticked), 0, 100).to_i32())
-        s.now = node_program.Udp.us() / 1000
-        s.wall = node_program.Udp.wall()
-        // Some rounds, so that what is due does not wait for ever when much comes.
-        for _ in 0..8 {
-            let all = node_program.take(fd, mut room)
-            if all.is_empty() { break }
-            for (from, m) in all { s.hear(from, m.clone()) }
-            node_program.send_all(fd, std.mem.take(mut s.out))
-        }
-        if s.now - ticked >= 100 { ticked = s.now; s.tick(); node_program.send_all(fd, std.mem.take(mut s.out)) }
-        if kernel > 0 && !s.relay.changes.is_empty() { let bad = s.relay.to_kernel(kernel); if bad > 0 { print("the kernel did not take $bad changes\n") } }
-        // A false list changes nothing.
-        if s.now - looked >= 2000 {
-            looked = s.now
-            let text: Option<str> = try std.sys.Fs.read_text(path)
-            if text is .Some(t) { if t != was {
-                was = t.clone()
-                try { let l = node_program.list_in(t)?; if number_in(l, me) is .Some(n) && n == number { s.set_known(l) } else { print("this supernode is not in the list any more\n") } } catch { node_program.Wrong { why } => print("$path: $why\n") }
-            } }
-        }
-        if say > 0 && s.now - said >= say * 1000 {
-            said = s.now
-            let (r, c) = (s.relay.counts, if kernel > 0 { fast_relay.kernel_counts(kernel) } else { fast_relay.KernelCounts {} })
-            print("edges ${s.relay.edges()} here ${s.near_edges()} links ${s.links()} told ${s.all_told()} program ${r.relayed} bad ${r.bad_tag} lost ${r.no_edge} kernel ${c.relayed} bad ${c.bad_tag} lost ${c.no_edge} up ${c.to_program}\n")
-        }
-    }
-    s.close()
-    fast_relay.kernel_close(kernel)
-    print("stopped\n")
-}
-/// Does nothing with the packets: that there is a program is all that Linux asks for.
-priv fn cable(w: node_program.Words) needs { std.sys.Host, fast_relay.Kernel, node_program.Udp } fails { node_program.Wrong } {
-    let .Some(names) = w.named.lookup("--at") else { fail node_program.Wrong { why: "--at IF is needed" } }
-    let kernel = fast_relay.kernel_open(Vec.filled(16, 0u8), 0, 1)
-    if kernel < 0 { fail node_program.Wrong { why: "the kernel does not take it ($kernel). Is this root?" } }
-    for n in names.split(",") { let how = fast_relay.kernel_attach(kernel, n, true); if how < 0 { fail node_program.Wrong { why: "$n: cannot be used ($how)" } } }
-    node_program.Udp.begin()
-    print("ready\n")
-    while node_program.Udp.stopped() == 0 { std.sys.Clock.sleep(std.time.millis(200)) }
-    fast_relay.kernel_close(kernel)
 }

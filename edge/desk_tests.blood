@@ -1,0 +1,45 @@
+namespace hmycelium_edge
+
+priv fn is_refused(s: edge.Settings) -> bool { (try plan(s)).is_err() }
+
+test "settings become those of the edge, or are refused with a reason" {
+    let s = first_settings()
+    assert plan(s)?.only is .None
+    s.allow_all = false
+    // A list with nobody on it lets nobody in.
+    assert plan(s)?.only is .Some(o) && o.is_empty()
+    s.allowed = ["700::1"]
+    assert plan(s)?.only is .Some(o) && o.len() == 1 && o.contains(edge_seal.Address { hi: 0x0700000000000000, lo: 1 })
+    for bad in ["", "::1", "400::1", "800::1", "600::/7"] { let x = s.clone(); x.allowed.push(bad.clone()); assert is_refused(x) }
+    for bad in ["a/b", "sixteen_letters_", "a b"] { let x = s.clone(); x.interface = bad.clone(); assert is_refused(x) }
+    let x = s.clone()
+    x.supernodes = [edge.Supernode { number: 1, key: "12", endpoint: "1.2.3.4:5" }]
+    assert is_refused(x)
+    assert is_live(s, x) && !is_live(s, edge.Settings { on: false, discovery: s.discovery })
+}
+
+test "changes come one after the other, and a wrong one changes nothing" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        let b = Board { settings: first_settings() }
+        let s = first_settings()
+        s.port = 7
+        assert take(mut b, "/d", s.clone())? == 2 && b.settings.port == 7 && newer(b, 1) is .Some(_) && newer(b, 2) is .None
+        s.interface = "a/b"
+        assert (try take(mut b, "/d", s)).is_err() && b.version == 2 && b.settings.interface == ""
+        assert node_program.kept("/d", first_settings())?.port == 7
+    }
+}
+
+test "the question of a ping is right, and only its own answer counts" {
+    let (a, b) = (edge_seal.Address { hi: NET.hi, lo: 1 }, edge_seal.Address { hi: NET.hi, lo: 2 })
+    let p = echo_packet(a, b, 77, 5)
+    assert p.len() == ECHO_BYTES && sum_of(p) == 0 && echo_in(p, 77) is .None
+    p[40] = ANSWERS
+    assert echo_in(p, 77) is .Some((from, id)) && from == a && id == 5 && echo_in(p, 78) is .None
+    let board = Board { settings: first_settings(), echoes: [Echo { id: 5, to: b, sent: 100 }] }
+    came_back(mut board, a, 5, 400, true)
+    assert board.echoes[0].us == 0
+    came_back(mut board, b, 5, 400, true)
+    assert board.echoes[0].us == 300 && board.echoes[0].straight
+}

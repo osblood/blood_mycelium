@@ -1,0 +1,17 @@
+namespace hmycelium_supernode
+
+test "settings become those of the supernode, or are refused with a reason" {
+    let s = first_settings()
+    assert plan(s)?.is_empty() && s.port == PORT
+    let (a, b) = (std.enc.hex_str([1u8; 64]), std.enc.hex_str([2u8; 64]))
+    s.supernodes = [supernode.Supernode { number: 3, key: a.clone(), endpoint: "1.2.3.4:5", area: "x" }, supernode.Supernode { number: 4, key: b, endpoint: "[::1]:5" }]
+    assert plan(s)?.len() == 2
+    for bad in [supernode.Supernode { number: 3, key: std.enc.hex_str([3u8; 64]), endpoint: "1.2.3.5:5" }, supernode.Supernode { number: 5, key: a, endpoint: "1.2.3.5:5" }, supernode.Supernode { number: 65001, key: std.enc.hex_str([3u8; 64]), endpoint: "1.2.3.5:5" }] {
+        let x = s.clone()
+        x.supernodes.push(bad.clone())
+        assert (try plan(x)).is_err()
+    }
+    for bad in ["a/b", "", "eth0,eth0"] { let x = s.clone(); x.fast = bad.split(","); assert (try plan(x)).is_err() }
+    s.port = 0
+    assert (try plan(s)).is_err()
+}

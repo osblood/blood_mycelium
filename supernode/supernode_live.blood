@@ -1,0 +1,16 @@
+/// What the domain `supernode` does: it asks the desk, in the words of the contract.
+namespace hmycelium_supernode.supernode
+
+pub layer SupernodeApi.Live: SupernodeApi needs { hmycelium_supernode.Desk } {
+    fn status_get() -> Status fails { rpcbin.Fault } { hmycelium_supernode.Desk.view().status }
+    fn settings_get() -> Settings fails { rpcbin.Fault } { hmycelium_supernode.Desk.settings() }
+    fn settings_set(settings: Settings) -> Status fails { rpcbin.Fault } { hmycelium_supernode.Desk.change(settings)?; hmycelium_supernode.Desk.view().status }
+    fn supernodes_set(supernodes: std.Vec<Supernode>) -> Status fails { rpcbin.Fault } { hmycelium_supernode.Desk.change_list(supernodes)?; hmycelium_supernode.Desk.view().status }
+    fn supernode_list() -> std.Vec<SupernodeLink> fails { rpcbin.Fault } { hmycelium_supernode.Desk.view().links }
+    fn edge_find(address: str) -> EdgePlace fails { rpcbin.Fault } {
+        let .Some(who) = node_program.address_in(address) else { fail node_program.wrong("`$address` is not an address in 600::/7") }
+        let .Some(home) = hmycelium_supernode.Desk.find(who)? else { fail node_program.late("${who.text()} is at no supernode") }
+        EdgePlace { address: who.text(), supernode: home, here: hmycelium_supernode.Desk.view().status.number == .Some(home) }
+    }
+    fn traffic_get() -> Traffic fails { rpcbin.Fault } { hmycelium_supernode.Desk.view().traffic }
+}

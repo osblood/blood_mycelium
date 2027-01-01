@@ -1,0 +1,62 @@
+/// Between the methods and the loop of the supernode: what is wanted, and what there is. The loop alone has the supernode itself.
+namespace hmycelium_supernode
+
+/// Where a machine is, for the method `edge_find`.
+@derive(std.Copy) pub struct Search { pub id: u64, pub who: edge_seal.Address, pub done: bool = false, pub home: Option<u32> = .None }
+/// What the methods show. The loop writes it twice each second, and after each change.
+pub struct View { pub status: supernode.Status = supernode.Status { key: "" }, pub links: Vec<supernode.SupernodeLink> = [], pub traffic: supernode.Traffic = supernode.Traffic {} }
+/// `version` counts the changes of the settings, and `seen` says up to which one the loop has them.
+pub struct Board { pub settings: supernode.Settings, pub version: u64 = 1, pub seen: u64 = 0, pub view: View = View {}, pub searches: Vec<Search> = [], pub search: u64 = 0 }
+
+priv const PORT: u16 = 9660
+pub fn first_settings() -> supernode.Settings { supernode.Settings { on: true, port: PORT } }
+/// The list as the supernode takes it, or what is wrong with the settings.
+pub fn plan(s: supernode.Settings) -> Vec<supernode_net.Known> fails { rpcbin.Fault } {
+    if s.port == 0 { fail node_program.wrong("port: from 1 to 65535, as others have to know it") }
+    for i in 0..s.fast.len() {
+        if s.fast[i].is_empty() || !node_program.is_interface(s.fast[i]) { fail node_program.wrong("fast: `${s.fast[i]}` is not the name of a network interface") }
+        for k in 0..i { if s.fast[k] == s.fast[i] { fail node_program.wrong("fast: `${s.fast[i]}` stands there twice") } }
+    }
+    node_program.known_of([(x.number, x.key.clone(), x.endpoint.clone(), x.area.clone()) for x in s.supernodes]) catch { node_program.Wrong { why } => fail node_program.wrong(why) }
+}
+
+pub shareable service Desk {
+    fn settings() -> supernode.Settings
+    fn view() -> View
+    /// Each keeps the settings, and waits until the supernode has them.
+    fn change(s: supernode.Settings) fails { rpcbin.Fault }
+    fn change_list(all: Vec<supernode.Supernode>) fails { rpcbin.Fault }
+    fn find(who: edge_seal.Address) -> Option<u32> fails { rpcbin.Fault }
+}
+/// One change after the other, so that none is lost.
+priv fn take(mut b: Board, folder: str, move s: supernode.Settings) -> u64 needs { std.sys.Fs } fails { rpcbin.Fault } {
+    let _ = plan(s)?
+    node_program.keep(folder, s)?
+    b.settings = s
+    b.version += 1
+    b.version
+}
+/// Other settings than those of change `at`, when there are.
+priv fn newer(b: Board, at: u64) -> Option<(supernode.Settings, u64)> { if b.version != at { .Some((b.settings.clone(), b.version)) } else { .None } }
+priv fn wait_for(board: std.sync.Mutex<Board>, version: u64) needs { std.sys.Clock } {
+    for _ in 0..200 { let seen = board.with { mut b => b.seen }; if seen >= version { return () }; std.sys.Clock.sleep(std.time.millis(25)) }
+}
+pub layer Desk.On(folder: str, board: std.sync.Mutex<Board>): Desk needs { std.sys.Fs, std.sys.Clock } {
+    fn settings() -> supernode.Settings { board.with { mut b => b.settings.clone() } }
+    fn view() -> View { board.with { mut b => b.view.clone() } }
+    fn change(s: supernode.Settings) fails { rpcbin.Fault } { let v = board.with { mut b => take(mut b, folder, s.clone())? }; wait_for(board, v) }
+    fn change_list(all: Vec<supernode.Supernode>) fails { rpcbin.Fault } {
+        let v = board.with { mut b => let s = b.settings.clone(); s.supernodes = all.clone(); take(mut b, folder, s)? }
+        wait_for(board, v)
+    }
+    fn find(who: edge_seal.Address) -> Option<u32> fails { rpcbin.Fault } {
+        let id = board.with { mut b => b.search += 1; b.searches.push(Search { id: b.search, who }); b.search }
+        defer { board.with { mut b => b.searches.retain() { x => x.id != id } } }
+        for _ in 0..200 {
+            std.sys.Clock.sleep(std.time.millis(10))
+            let got: Option<Search> = board.with { mut b => let out: Option<Search> = .None; for x in b.searches { if x.id == id && x.done { out = .Some(x) } }; out }
+            if got is .Some(x) { return x.home }
+        }
+        fail node_program.broken("the supernode is off")
+    }
+}

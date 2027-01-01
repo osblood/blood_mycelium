@@ -371,6 +371,8 @@ priv fn Super.tick_edges(mut s: Super) needs { edge_seal.Crypto } {
 pub fn Super.links(s: Super) -> u64 { let n: u64 = 0; for o in s.others { if o.talk.is_up(s.now) { n += 1 } }; n }
 /// Whether every other one has all that we have to tell.
 pub fn Super.all_told(s: Super) -> bool { for o in s.others { if o.acked != s.version { return false } }; true }
+/// Of the one with this number: whether it answers, and whether it has all that we have to tell.
+pub fn Super.about(s: Super, number: u32) -> (bool, bool) { if s.other_at.get_cloned(number) is .Some(i) { (s.others[i].talk.is_up(s.now), s.others[i].acked == s.version) } else { (false, false) } }
 pub fn Super.near_edges(s: Super) -> u64 { s.nears.len() }
 pub fn Super.close(mut s: Super) needs { edge_seal.Crypto } { for i in 0..s.nears.len() { s.nears[i].talk.close() }; for i in 0..s.others.len() { s.others[i].talk.close() } }
 

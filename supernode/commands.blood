@@ -1,0 +1,70 @@
+/// The commands for people. They call the running supernode; only `cable` works by itself, for root.
+namespace hmycelium_supernode
+
+priv fn call(name: str, args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let (peer, opened) = node_program.peer_of(name)?
+        defer { if opened { command_line.disconnect(peer) ?? () } }
+        let code = provide { hmycelium_supernode.supernode.SupernodeApi.Remote(peer) } { own(args)? }
+        code ?? command_line.wrong_command(name)
+    } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
+}
+/// 0 when nothing is wrong.
+priv fn say_status(s: supernode.Status) -> u8 needs { std.sys.Stdio } {
+    node_program.show([["key", s.key.clone()], ["address", s.address.clone()]])
+    if s.on {
+        node_program.show([["number", "${s.number ?? 0}"], ["port", "${s.port ?? 0}"], ["machines", "${s.edges_here} here, ${s.edges_all} in all"], ["supernodes", "${s.links} of ${s.others} others answer${if s.all_told { "" } else { ", not all know our machines yet" }}"]])
+        for f in s.fast { command_line.say("fast        ${f.name}: ${if !f.on { f.trouble.clone() } else if f.in_driver { "in the driver" } else { "after the driver, which is slower" }}") }
+    } else if s.trouble.is_empty() { command_line.say("off") }
+    if s.trouble.is_empty() { return 0 }
+    command_line.say(s.trouble)
+    1
+}
+/// The exit code, or nothing when there is no such command.
+priv fn own(args: Vec<str>) -> Option<u8> needs { supernode.SupernodeApi, std.sys.Stdio, std.sys.Fs } fails { rpcbin.Fault } {
+    let n = args.len()
+    match args[0] {
+        "status" if n == 1 => return .Some(say_status(supernode.SupernodeApi.status_get()?)),
+        "status" if n == 2 && args[1] == "--json" => command_line.say(std.json.encode(supernode.SupernodeApi.status_get()?)),
+        "traffic" if n == 2 && args[1] == "--json" => command_line.say(std.json.encode(supernode.SupernodeApi.traffic_get()?)),
+        "supernodes" if n == 1 => node_program.show([["${k.number}", if k.up { "answers" } else { "no answer" }, if k.told { "knows our machines" } else { "-" }, k.endpoint.clone(), k.area.clone()] for k in supernode.SupernodeApi.supernode_list()?]),
+        "supernodes" if n == 2 => {
+            let all = node_program.list_from(args[1]) catch { node_program.Wrong { why } => fail node_program.wrong(why) }
+            return .Some(say_status(supernode.SupernodeApi.supernodes_set([supernode.Supernode { number: k.number, key: k.public.text(), endpoint: k.at.text(), area: k.area.clone() } for k in all])?))
+        },
+        "find" if n == 2 => { let p = supernode.SupernodeApi.edge_find(args[1])?; command_line.say("supernode ${p.supernode}${if p.here { ", this one" } else { "" }}") },
+        "traffic" if n == 1 => {
+            let t = supernode.SupernodeApi.traffic_get()?
+            node_program.show([["passed on", "by the kernel ${t.by_kernel}", "by the program ${t.by_program}"], ["not passed on", "false ${t.bad}", "to nowhere ${t.lost}", "too far ${t.too_far}"], ["places", "in ${t.rows_in}", "false ${t.rows_bad}", "out ${t.rows_out}"]])
+        },
+        "settings" if n == 1 => {
+            let s = supernode.SupernodeApi.settings_get()?
+            node_program.show([["on", "${s.on}"], ["port", "${s.port}"], ["fast", node_program.or_none(std.text.join(s.fast, ","))], ["supernodes", "${s.supernodes.len()}"]])
+        },
+        "set" if n == 3 => {
+            let s = supernode.SupernodeApi.settings_get()?
+            match args[1] {
+                "on" => s.on = node_program.yes(args[2])?,
+                "port" => s.port = node_program.count(args[2], 65535)?.to_u16(),
+                "fast" => s.fast = if args[2] == "-" { [] } else { args[2].split(",") },
+                _ => return .None,
+            }
+            return .Some(say_status(supernode.SupernodeApi.settings_set(s)?))
+        },
+        _ => return .None,
+    }
+    .Some(0)
+}
+/// Does nothing with the packets: that there is a program is all that Linux asks for.
+priv fn cable(name: str, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Signals, std.sys.Clock, fast_relay.Kernel } {
+    if args.len() != 2 { return command_line.wrong_command(name) }
+    let watch = rpcbin.stop_signals() catch { std.sys.IoError { .. } => return 1 }
+    defer { std.sys.Signals.close(move watch) ?? () }
+    let h = fast_relay.kernel_open(Vec.filled(16, 0u8), 0, 1)
+    if h < 0 { std.sys.Stdio.eprintln(kernel_says(h)); return 1 }
+    defer fast_relay.kernel_close(h)
+    for n in args[1].split(",") { let how = fast_relay.kernel_attach(h, n, true); if how < 0 { std.sys.Stdio.eprintln("$n: ${kernel_says(how.to_i64())}"); return 1 } }
+    command_line.say("ready")
+    let _ = std.sys.Signals.wait(watch, .None) catch { std.sys.IoError { .. } => return 1 }
+    0
+}

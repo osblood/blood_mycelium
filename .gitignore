@@ -1,6 +1,10 @@
 target/
 server/gen/
 server/stamp.blood
+/edge/gen/
+/edge/stamp.blood
+/supernode/gen/
+/supernode/stamp.blood
 # The shared libraries come from ../blood_lib with `make libs`. What lib.own names is ours.
 /lib/*
 !/lib/mycelium_node/

@@ -1,0 +1,65 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "mycelium_edge"
+domain  = "edge"
+summary = "This machine in the network of supernodes: its address, supernode, neighbours, who may talk with it, and its interface"
+
+purposes = [
+  "what is the address of this machine in the supernode network",
+  "is this machine attached to a supernode",
+  "which supernode is closest to this machine",
+  "who may talk with this machine over the supernode network",
+  "which machines are on my own network",
+  "how long does it take to reach another machine over supernodes",
+]
+
+[[method]]
+name    = "status_get"
+summary = "Key, address, supernode and interface of this machine, and what is wrong"
+purposes = ["what is my address in the supernode network", "is my machine attached to a supernode"]
+
+[[method]]
+name    = "settings_set"
+summary = "Change port, discovery, interface, supernodes and who may talk with this machine"
+purposes = ["switch the supernode network interface on", "only let machines on my list in"]
+
+[[method]]
+name    = "supernodes_set"
+summary = "Replace the list of supernodes"
+purposes = ["give this machine a new list of supernodes", "use another list of supernodes"]
+
+[[method]]
+name    = "address_allow"
+summary = "Let a machine talk with this one"
+purposes = ["allow a machine by its address", "add a machine to my whitelist"]
+
+[[method]]
+name    = "address_refuse"
+summary = "Do not let a machine talk with this one any more"
+purposes = ["take a machine off my whitelist", "block a machine by its address"]
+
+[[method]]
+name    = "supernode_list"
+summary = "All supernodes, which one is used, and how far each is"
+purposes = ["which supernodes are there", "how far is each supernode"]
+
+[[method]]
+name    = "neighbour_list"
+summary = "Machines that were found on the own network"
+purposes = ["which machines are on my local network", "who did this machine find on its own network"]
+
+[[method]]
+name    = "peer_list"
+summary = "Machines this one talks with, and whether that goes straight"
+purposes = ["do I talk straight or over a supernode with a machine", "with which machines do I talk over the supernode network"]
+
+[[method]]
+name    = "traffic_get"
+summary = "Packets sent, received and refused"
+purposes = ["how many packets went over the supernode network", "how many packets were refused"]
+
+[[method]]
+name    = "ping"
+summary = "Time to another machine and back"
+purposes = ["is a machine reachable over the supernode network", "how fast is the way to another machine"]

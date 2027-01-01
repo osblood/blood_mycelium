@@ -424,6 +424,16 @@ pub fn Edge.close(mut e: Edge) needs { edge_seal.Crypto } {
 pub fn Edge.neighbours(e: Edge) -> Vec<Neighbourhood> { let out: Vec<Neighbourhood> = []; e.around.for_each() { who, n => if e.now - n.heard < CALLED_FOR { out.push(Neighbourhood { address: who, at: n.at }) } }; out }
 pub fn Edge.is_straight(e: Edge, who: edge_seal.Address) -> bool { if e.peer_at.get_cloned(who) is .Some(i) { e.peers[i].direct_at != 0 && e.now - e.peers[i].direct_at < DIRECT_FOR } else { false } }
 
+@derive(std.Copy) pub struct Talked { pub address: edge_seal.Address, pub sealed: bool, pub straight: bool, pub idle: i64 }
+/// With whom we talk, at most so many.
+pub fn Edge.talked(e: Edge, most: u64) -> Vec<Talked> {
+    let out: Vec<Talked> = []
+    for p in e.peers { if out.len() < most { out.push(Talked { address: p.who, sealed: !p.talks.is_empty() && p.talks[0].is_up(e.now), straight: e.is_straight(p.who), idle: e.now - p.used }) } }
+    out
+}
+/// How far the supernode is, in microseconds. 0: it did not answer lately.
+pub fn Edge.far_of(e: Edge, number: u32) -> i64 { for f in e.far { if f.known.number == number && f.heard != 0 && e.now - f.heard <= PROBE_FOR { return f.us } }; 0 }
+
 // For tests, which are in another file.
 priv fn edge_hears(mut e: Edge, h: fast_relay.Head, body: [u8], at: fast_relay.Endpoint) needs { edge_seal.Crypto } { e.hear_edge(h, body, .Some(at)) }
 priv fn edge_question(mut e: Edge, who: edge_seal.Address) -> Vec<u8> needs { edge_seal.Crypto } {

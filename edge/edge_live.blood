@@ -1,0 +1,28 @@
+/// What the domain `edge` does: it asks the desk, in the words of the contract.
+namespace hmycelium_edge.edge
+
+priv const WAIT_MOST: u32 = 60
+
+pub layer EdgeApi.Live: EdgeApi needs { hmycelium_edge.Desk } {
+    fn status_get() -> Status fails { rpcbin.Fault } { hmycelium_edge.Desk.view().status }
+    fn settings_get() -> Settings fails { rpcbin.Fault } { hmycelium_edge.Desk.settings() }
+    fn settings_set(settings: Settings) -> Status fails { rpcbin.Fault } { hmycelium_edge.Desk.change(settings)?; hmycelium_edge.Desk.view().status }
+    fn supernodes_set(supernodes: std.Vec<Supernode>) -> Status fails { rpcbin.Fault } { hmycelium_edge.Desk.change_list(supernodes)?; hmycelium_edge.Desk.view().status }
+    fn address_allow(address: str) -> Settings fails { rpcbin.Fault } { hmycelium_edge.Desk.allow(address, true)?; hmycelium_edge.Desk.settings() }
+    fn address_refuse(address: str) -> Settings fails { rpcbin.Fault } { hmycelium_edge.Desk.allow(address, false)?; hmycelium_edge.Desk.settings() }
+    fn supernode_list() -> std.Vec<SupernodeLink> fails { rpcbin.Fault } { hmycelium_edge.Desk.view().links }
+    fn neighbour_list() -> std.Vec<Neighbour> fails { rpcbin.Fault } { hmycelium_edge.Desk.view().neighbours }
+    fn peer_list() -> std.Vec<Peer> fails { rpcbin.Fault } { hmycelium_edge.Desk.view().peers }
+    fn traffic_get() -> Traffic fails { rpcbin.Fault } { hmycelium_edge.Desk.view().traffic }
+    fn ping(ping: Ping) -> PingResult fails { rpcbin.Fault } {
+        let .Some(to) = node_program.address_in(ping.to) else { fail node_program.wrong("`${ping.to}` is not an address in 600::/7") }
+        let st = hmycelium_edge.Desk.view().status
+        if !st.on { fail node_program.broken("the edge is off") }
+        if st.address is .Some(a) { if a == to.text() { fail node_program.wrong("this is the address of this machine itself") } }
+        let s = hmycelium_edge.Desk.settings()
+        let may = s.allow_all || s.allowed.filter { a => if node_program.address_in(a) is .Some(x) { x == to } else { false } }.len() > 0
+        if !may { fail node_program.wrong("${to.text()} may not talk with this machine: see `allow`") }
+        let e = hmycelium_edge.Desk.ping(to, std.num.clamp(ping.wait_secs, 1, WAIT_MOST).to_u64())?
+        PingResult { us: e.us.to_u64(), straight: e.straight }
+    }
+}

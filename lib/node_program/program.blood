@@ -7,9 +7,7 @@ pub shareable extern service Udp {
     priv fn send(fd: i32, packets: [u8]) -> i32 = "node_send"
     pub fn us() -> i64 = "node_us"
     pub fn wall() -> i64 = "node_wall"
-    pub fn begin() = "node_begin"
-    pub fn stopped() -> i32 = "node_stopped"
-    priv fn keep(path: [u8], bytes: [u8]) -> i32 = "node_keep"
+    priv fn make(path: [u8], bytes: [u8]) -> i32 = "node_keep"
 }
 priv const HEAD: u64 = 24
 pub const ROOM: u64 = 64 * 2072
@@ -61,21 +59,30 @@ pub fn endpoint_in(t: str) -> Option<fast_relay.Endpoint> {
 }
 priv fn last_colon(t: str) -> Option<u64> { let i = t.len(); while i > 0 { i -= 1; if t.byte(i) == ':' { return .Some(i) } }; .None }
 
-/// The list of supernodes as it stands in a file until the ledger has it. One on a line: NUMBER KEY ENDPOINT [AREA]. What follows # is for people.
+/// The list of supernodes, until the ledger has it: a number, a key, an endpoint and an area for each. Nothing of it may stand there twice.
+pub fn known_of(rows: Vec<(u32, str, str, str)>) -> Vec<supernode_net.Known> fails { Wrong } {
+    let out: Vec<supernode_net.Known> = []
+    for (number, key, endpoint, area) in rows {
+        if number > 65000 { fail Wrong { why: "supernode $number: a number is at most 65000" } }
+        let .Some(public) = edge_seal.public_in(key) else { fail Wrong { why: "supernode $number: a key has 128 hex digits" } }
+        let .Some(at) = endpoint_in(endpoint) else { fail Wrong { why: "supernode $number: `$endpoint` is not like 203.0.113.7:9660 or [2001:db8::7]:9660" } }
+        for o in out { if o.number == number || o.public.address == public.address || o.at == at { fail Wrong { why: "supernode $number: its number, key or endpoint stands there twice" } } }
+        out.push(supernode_net.Known { number, public, at, area: area.clone() })
+    }
+    out
+}
+/// As it stands in a file, one on a line: NUMBER KEY ENDPOINT [AREA]. What follows # is for people.
 pub fn list_in(text: str) -> Vec<supernode_net.Known> fails { Wrong } {
-    let (out, line): (Vec<supernode_net.Known>, u64) = ([], 0)
+    let (rows, line): (Vec<(u32, str, str, str)>, u64) = ([], 0)
     for l in text.lines() {
         line += 1
         let words = [w.clone() for w in l.split(" ") if !w.is_empty()]
         if words.is_empty() || words[0].starts_with("#") { continue }
         if words.len() < 3 { fail Wrong { why: "line $line: NUMBER KEY ENDPOINT are needed" } }
         let .Some(number) = number_in(words[0], 65000) else { fail Wrong { why: "line $line: ${words[0]} is no number from 0 to 65000" } }
-        let .Some(public) = edge_seal.public_in(words[1]) else { fail Wrong { why: "line $line: this is no key" } }
-        let .Some(at) = endpoint_in(words[2]) else { fail Wrong { why: "line $line: ${words[2]} is no endpoint" } }
-        for o in out { if o.number.to_u64() == number || o.public.address == public.address { fail Wrong { why: "line $line: this number or key stands there twice" } } }
-        out.push(supernode_net.Known { number: number.to_u32(), public, at, area: if words.len() > 3 { words[3].clone() } else { "" } })
+        rows.push((number.to_u32(), words[1].clone(), words[2].clone(), if words.len() > 3 { words[3].clone() } else { "" }))
     }
-    out
+    known_of(rows)?
 }
 pub struct Wrong { pub why: str }
 pub fn list_from(path: str) -> Vec<supernode_net.Known> needs { std.sys.Fs } fails { Wrong } {
@@ -84,31 +91,4 @@ pub fn list_from(path: str) -> Vec<supernode_net.Known> needs { std.sys.Fs } fai
     list_in(t)?
 }
 
-/// The secret of a node, 64 hex digits in a file that only its owner can read. Made when it is not there.
-pub fn identity_from(path: str) -> edge_seal.Identity needs { std.sys.Fs, edge_seal.Crypto, Udp } fails { Wrong } {
-    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => true }) {
-        let .Some(s) = edge_seal.random(edge_seal.KEY) else { fail Wrong { why: "no random numbers" } }
-        let e = Udp.keep(std.bytes.of_str(path), std.bytes.of_str(std.enc.hex_str(s)))
-        if e != 0 { fail Wrong { why: "$path: cannot be written ($e)" } }
-    }
-    let text: Option<str> = try std.sys.Fs.read_text(path)
-    if text is .Some(t) { let b: Option<Vec<u8>> = try std.enc.hex_decode_vec(t.trim()); if b is .Some(x) { if edge_seal.identity_of(x) is .Some(i) { return i } } }
-    fail Wrong { why: "$path: is no secret of a node" }
-}
 pub fn table_key() -> std.crypto.SipKey needs { edge_seal.Crypto } { let b: [u8; 16] = [0u8; 16]; let r = edge_seal.random(16) ?? Vec.filled(16, 0u8); for i in 0..16 { b[i] = r[i] }; std.crypto.SipKey.from_bytes(b) }
-
-/// `--name value` and `--name`, in any order after the command.
-pub struct Words { pub command: str = "", pub named: Map<str, str> = Map.new() }
-pub fn words_of(args: Vec<str>, alone: Vec<str>) -> Words fails { Wrong } {
-    let (w, i): (Words, u64) = (Words {}, 1)
-    if !args.is_empty() { w.command = args[0].clone() }
-    while i < args.len() {
-        let n = args[i].clone()
-        if !n.starts_with("--") { fail Wrong { why: "$n: what is this?" } }
-        if alone.contains(n) { let _ = w.named.insert(n, "yes"); i += 1; continue }
-        if i + 1 >= args.len() { fail Wrong { why: "$n needs a value" } }
-        let _ = w.named.insert(n, args[i + 1].clone())
-        i += 2
-    }
-    w
-}

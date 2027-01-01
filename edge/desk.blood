@@ -1,0 +1,77 @@
+/// Between the methods and the loop of the edge: what is wanted, and what there is. The loop alone has the edge itself.
+namespace hmycelium_edge
+
+priv const PINGS: u64 = 64
+
+/// A packet there and back, for the method `ping`. `us`: 0 as long as it is not back.
+@derive(std.Copy) pub struct Echo { pub id: u64, pub to: edge_seal.Address, pub sent: i64 = 0, pub first: i64 = 0, pub us: i64 = 0, pub straight: bool = false }
+/// What the methods show. The loop writes it twice each second, and after each change.
+pub struct View { pub status: edge.Status = edge.Status {}, pub links: Vec<edge.SupernodeLink> = [], pub neighbours: Vec<edge.Neighbour> = [], pub peers: Vec<edge.Peer> = [], pub traffic: edge.Traffic = edge.Traffic {} }
+/// `version` counts the changes of the settings, and `seen` says up to which one the loop has them.
+pub struct Board { pub settings: edge.Settings, pub version: u64 = 1, pub seen: u64 = 0, pub view: View = View {}, pub echoes: Vec<Echo> = [], pub echo: u64 = 0 }
+
+/// Everybody may talk with it, as with any machine on the internet; without an interface, as that needs root.
+pub fn first_settings() -> edge.Settings { edge.Settings { on: true, discovery: true, allow_all: true } }
+/// The settings as the edge takes them.
+pub struct Plan { pub known: Vec<supernode_net.Known>, pub only: Option<Set<edge_seal.Address>> }
+pub fn plan(s: edge.Settings) -> Plan fails { rpcbin.Fault } {
+    if !node_program.is_interface(s.interface) { fail node_program.wrong("interface: a name has at most 15 letters, digits, - and _") }
+    let allowed: Set<edge_seal.Address> = Set.new()
+    for a in s.allowed { let _ = allowed.insert(node_program.address_in(a) ?? fail node_program.wrong("allowed: `$a` is not an address in 600::/7")) }
+    let known = node_program.known_of([(x.number, x.key.clone(), x.endpoint.clone(), x.area.clone()) for x in s.supernodes]) catch { node_program.Wrong { why } => fail node_program.wrong(why) }
+    Plan { known, only: if s.allow_all { .None } else { .Some(allowed) } }
+}
+
+pub shareable service Desk {
+    fn settings() -> edge.Settings
+    fn view() -> View
+    /// Each keeps the settings, and waits until the edge has them.
+    fn change(s: edge.Settings) fails { rpcbin.Fault }
+    fn change_list(all: Vec<edge.Supernode>) fails { rpcbin.Fault }
+    fn allow(address: str, yes: bool) fails { rpcbin.Fault }
+    fn ping(to: edge_seal.Address, secs: u64) -> Echo fails { rpcbin.Fault }
+}
+/// One change after the other, so that none is lost: a machine that was taken off the list must not come back by another change.
+priv fn take(mut b: Board, folder: str, move s: edge.Settings) -> u64 needs { std.sys.Fs } fails { rpcbin.Fault } {
+    let _ = plan(s)?
+    node_program.keep(folder, s)?
+    b.settings = s
+    b.version += 1
+    b.version
+}
+/// Other settings than those of change `at`, when there are.
+priv fn newer(b: Board, at: u64) -> Option<(edge.Settings, u64)> { if b.version != at { .Some((b.settings.clone(), b.version)) } else { .None } }
+priv fn wait_for(board: std.sync.Mutex<Board>, version: u64) needs { std.sys.Clock } {
+    for _ in 0..200 { let seen = board.with { mut b => b.seen }; if seen >= version { return () }; std.sys.Clock.sleep(std.time.millis(25)) }
+}
+pub layer Desk.On(folder: str, board: std.sync.Mutex<Board>): Desk needs { std.sys.Fs, std.sys.Clock } {
+    fn settings() -> edge.Settings { board.with { mut b => b.settings.clone() } }
+    fn view() -> View { board.with { mut b => b.view.clone() } }
+    fn change(s: edge.Settings) fails { rpcbin.Fault } { let v = board.with { mut b => take(mut b, folder, s.clone())? }; wait_for(board, v) }
+    fn change_list(all: Vec<edge.Supernode>) fails { rpcbin.Fault } {
+        let v = board.with { mut b => let s = b.settings.clone(); s.supernodes = all.clone(); take(mut b, folder, s)? }
+        wait_for(board, v)
+    }
+    fn allow(address: str, yes: bool) fails { rpcbin.Fault } {
+        let .Some(who) = node_program.address_in(address) else { fail node_program.wrong("`$address` is not an address in 600::/7") }
+        let v = board.with { mut b =>
+            let s = b.settings.clone()
+            // An address can be written in more than one way.
+            s.allowed.retain() { a => if node_program.address_in(a) is .Some(x) { x != who } else { true } }
+            if yes { s.allowed.push(who.text()) }
+            take(mut b, folder, s)?
+        }
+        wait_for(board, v)
+    }
+    fn ping(to: edge_seal.Address, secs: u64) -> Echo fails { rpcbin.Fault } {
+        let id = board.with { mut b => if b.echoes.len() >= PINGS { 0u64 } else { b.echo += 1; b.echoes.push(Echo { id: b.echo, to }); b.echo } }
+        if id == 0 { fail node_program.broken("too many wait for an answer already") }
+        defer { board.with { mut b => b.echoes.retain() { e => e.id != id } } }
+        for _ in 0..secs * 100 {
+            std.sys.Clock.sleep(std.time.millis(10))
+            let now: Option<Echo> = board.with { mut b => let out: Option<Echo> = .None; for e in b.echoes { if e.id == id && e.us > 0 { out = .Some(e) } }; out }
+            if now is .Some(e) { return e }
+        }
+        fail node_program.late("no answer came in time")
+    }
+}

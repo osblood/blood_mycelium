@@ -1,0 +1,40 @@
+/// The question "are you there?" of IPv6 itself, which every machine answers: so a ping tests all of the way, with the interface there.
+namespace hmycelium_edge
+
+priv const ICMP: u8 = 58
+priv const ASKS: u8 = 128
+priv const ANSWERS: u8 = 129
+/// Behind the head of IPv6, 8 bytes of ICMP, and 16 that only we know: our mark and the number.
+priv const ECHO_BYTES: u64 = 64
+
+priv fn sum_of(p: [u8]) -> u16 {
+    let s: u32 = (p.len - 40).to_u32() + ICMP.to_u32()
+    let i: u64 = 8
+    while i + 1 < p.len { s += std.bytes.load_u16_be(p, i).to_u32(); i += 2 }
+    while s > 0xffff { s = (s & 0xffff) + (s >> 16) }
+    (0xffff - s).to_u16()
+}
+priv fn echo_packet(from: edge_seal.Address, to: edge_seal.Address, mark: u64, id: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(ECHO_BYTES)
+    b.push_u32_be(6 << 28)
+    b.push_u16_be((ECHO_BYTES - 40).to_u16())
+    b.push_byte(ICMP)
+    b.push_byte(64)
+    from.put(mut b)
+    to.put(mut b)
+    b.push_byte(ASKS)
+    b.push_byte(0)
+    b.push_u16_be(0)
+    b.push_u32_be((id & 0xffffffff).to_u32())
+    b.push_u64_be(mark)
+    b.push_u64_be(id)
+    let p = std.bytes.Bytes.into_vec(move b)
+    let sum = sum_of(p)
+    std.bytes.store_u16_be_slice(mut p, 42, sum)
+    p
+}
+/// Which question of ours this answers.
+priv fn echo_in(p: [u8], mark: u64) -> Option<(edge_seal.Address, u64)> {
+    if p.len != ECHO_BYTES || p[6] != ICMP || p[40] != ANSWERS || std.bytes.load_u64_be(p, 48) != mark { return .None }
+    .Some((edge_seal.address_at(p, 8), std.bytes.load_u64_be(p, 56)))
+}

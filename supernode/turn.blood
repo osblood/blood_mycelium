@@ -1,0 +1,118 @@
+/// The loop of the supernode: packets of the network, and what the desk wants. It alone has the supernode, and the tables of the kernel.
+namespace hmycelium_supernode
+
+/// Runs until the task is cancelled. Each change that needs another socket, or another number, ends one round of it.
+priv fn turn(me: edge_seal.Identity, board: std.sync.Mutex<Board>) needs { edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Clock } {
+    while !std.tasks.scope_cancelled() {
+        let (s, v) = board.with { mut b => (b.settings.clone(), b.version) }
+        let trouble: str = ""
+        if s.on {
+            let list: Option<Vec<supernode_net.Known>> = try plan(s)
+            let number = number_of(list ?? [], me)
+            if number is .Some(n) { trouble = round(me, n, s, v, board); if trouble.is_empty() { continue } } else { trouble = "this supernode is not on the list, so it does nothing: add its key, and give the list to all" }
+        }
+        let st = supernode.Status { key: me.public.text(), address: me.public.address.text(), trouble }
+        board.with { mut b => b.view = View { status: st }; b.seen = v }
+        for _ in 0..10 { let other = board.with { mut b => b.version != v }; if other || std.tasks.scope_cancelled() { break }; std.sys.Clock.sleep(std.time.millis(100)) }
+    }
+}
+priv fn number_of(list: Vec<supernode_net.Known>, me: edge_seal.Identity) -> Option<u32> { for k in list { if k.public.address == me.public.address { return .Some(k.number) } }; .None }
+
+/// The relay in the kernel, when that is wanted and possible.
+priv struct Fast { h: i64 = 0, at: Vec<supernode.FastInterface> = [] }
+priv fn fast_on(names: Vec<str>, number: u32, port: u16) -> Fast needs { edge_seal.Crypto, fast_relay.Kernel } {
+    if names.is_empty() { return Fast {} }
+    let h = if edge_seal.random(16) is .Some(k) { fast_relay.kernel_open(k, number, port) } else { -5 }
+    if h < 0 { return Fast { at: [supernode.FastInterface { name: n.clone(), trouble: kernel_says(h) } for n in names] } }
+    let out = Fast { h }
+    for n in names {
+        let how = fast_relay.kernel_attach(h, n, false)
+        out.at.push(supernode.FastInterface { name: n.clone(), on: how > 0, in_driver: how == 1, trouble: if how > 0 { "" } else { kernel_says(how.to_i64()) } })
+    }
+    out
+}
+priv fn kernel_says(e: i64) -> str { match e { -1 | -13 => "only root may do this", -6 | -19 => "there is no such interface", -16 => "another program has it already", -38 => "only Linux can do this", _ => "the kernel does not take it: error ${-e}" } }
+
+/// Which changes can be made without an end to the links.
+priv fn is_live(a: supernode.Settings, b: supernode.Settings) -> bool { a.on == b.on && a.port == b.port && a.fast == b.fast }
+
+/// The supernode, until the task is cancelled or other settings need another one. What is wrong when it could not begin.
+priv fn round(me: edge_seal.Identity, number: u32, first: supernode.Settings, version: u64, board: std.sync.Mutex<Board>) -> str needs { edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires } {
+    let fd = node_program.Udp.open(first.port.to_i32())
+    if fd < 0 { return if fd == -98 { "port ${first.port} is taken" } else { "port ${first.port} cannot be used: error ${-fd}" } }
+    defer mycelium_node.Wires.shut(fd)
+    let poll = mycelium_node.Wires.poll_new()
+    defer mycelium_node.Wires.shut(poll)
+    let _ = mycelium_node.Wires.watch(poll, fd, 1, 0)
+    let fast = fast_on(first.fast, number, first.port)
+    // Closed, the kernel takes its part away by itself.
+    defer { if fast.h > 0 { fast_relay.kernel_close(fast.h) } }
+    let x = supernode_net.super_of(me, number, node_program.table_key(), node_program.Udp.wall(), node_program.Udp.us() / 1000)
+    x.relay.tells = fast.h > 0
+    let (s, seen, fresh, untaken) = (first.clone(), version, true, 0u64)
+    let (room, tokens): (Vec<u8>, Vec<u8>) = (Vec.filled(node_program.ROOM, 0u8), Vec.filled(64, 0u8))
+    let (ticked, shown): (i64, i64) = (-1000, -1000)
+    while !std.tasks.scope_cancelled() {
+        if fresh { let list: Option<Vec<supernode_net.Known>> = try plan(s); x.set_known(list ?? []) }
+        let _ = mycelium_node.Wires.wait(poll, mut tokens, std.num.clamp(100 - (node_program.Udp.us() / 1000 - ticked), 0, 100).to_i32())
+        x.now = node_program.Udp.us() / 1000
+        x.wall = node_program.Udp.wall()
+        // Some rounds, so that what is due does not wait for ever when much comes.
+        for _ in 0..8 {
+            let all = node_program.take(fd, mut room)
+            if all.is_empty() { break }
+            for (from, m) in all { x.hear(from, m.clone()) }
+            node_program.send_all(fd, std.mem.take(mut x.out))
+        }
+        let due = x.now - ticked >= 100
+        if due { ticked = x.now; x.tick() }
+        node_program.send_all(fd, std.mem.take(mut x.out))
+        if fast.h > 0 && !x.relay.changes.is_empty() { untaken += x.relay.to_kernel(fast.h) }
+        if !due && !fresh { continue }
+        let show = fresh || x.now - shown >= 500
+        let v: Option<View> = if show { .Some(view_of(x, s, fast, untaken)) } else { .None }
+        if show { shown = x.now }
+        let at = seen
+        // Not now when somebody is keeping a change: packets go first.
+        let asked = board.try_with { mut b =>
+            if v is .Some(y) { b.view = y.clone(); b.seen = at }
+            for i in 0..b.searches.len() { if !b.searches[i].done { b.searches[i].home = x.relay.home_of(b.searches[i].who); b.searches[i].done = true } }
+            newer(b, at)
+        }
+        // Nobody was told of it yet when the board was not free.
+        fresh = fresh && asked is .None
+        if asked is .Some(.Some((to, v))) {
+            let list: Option<Vec<supernode_net.Known>> = try plan(to)
+            if !is_live(s, to) || number_of(list ?? [], me) != .Some(number) { break }
+            s = to.clone()
+            seen = v
+            fresh = true
+        }
+    }
+    x.close()
+    ""
+}
+priv fn view_of(x: supernode_net.Super, s: supernode.Settings, fast: Fast, untaken: u64) -> View needs { fast_relay.Kernel } {
+    let links: Vec<supernode.SupernodeLink> = []
+    let up: u32 = 0
+    for k in s.supernodes {
+        if k.number == x.number { continue }
+        let (is_up, told) = x.about(k.number)
+        if is_up { up += 1 }
+        links.push(supernode.SupernodeLink { number: k.number, endpoint: k.endpoint.clone(), area: k.area.clone(), up: is_up, told })
+    }
+    let bad: str = ""
+    for f in fast.at { if !f.on { bad = "the kernel does not do its part at ${f.name}: ${f.trouble}" } }
+    if untaken > 0 { bad = "the kernel did not take $untaken changes: start the supernode again" }
+    if !links.is_empty() && up == 0 { bad = "no other supernode answers" }
+    let (r, c, k) = (x.relay.counts, x.counts, kernel_counts_of(fast))
+    View {
+        status: supernode.Status {
+            on: true, key: x.me.public.text(), address: x.me.public.address.text(), number: .Some(x.number), port: .Some(s.port), edges_here: x.near_edges().to_u32(), edges_all: x.relay.edges(),
+            links: up, others: links.len().to_u32(), all_told: x.all_told(), fast: fast.at.clone(), trouble: bad,
+        },
+        links,
+        traffic: supernode.Traffic { by_program: r.relayed, by_kernel: k.relayed, to_program: k.to_program, bad: r.bad_tag + k.bad_tag, lost: r.no_edge + k.no_edge, too_far: r.hops + k.hops, rows_in: c.rows_in, rows_bad: c.rows_bad, rows_out: c.rows_out },
+    }
+}
+priv fn kernel_counts_of(f: Fast) -> fast_relay.KernelCounts needs { fast_relay.Kernel } { if f.h > 0 { fast_relay.kernel_counts(f.h) } else { fast_relay.KernelCounts {} } }

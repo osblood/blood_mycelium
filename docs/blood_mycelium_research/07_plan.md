@@ -8,21 +8,24 @@
 | 2. Finding each other on a local network | made; three edges do, also without internet |
 | 3. Table, signed rows, who tells whom | made; tested with 4,000 links, and a million homes in the kernel |
 | 4. Relay in the kernel (XDP), and the same in the app | made; both decide the same |
-| 5. The two apps | made, not installed anywhere. See [What is built](08_built.md) |
+| 5. The two apps, as Hero services with methods and a command line | made, not installed anywhere. See [What is built](08_built.md) |
 | 6. The list of supernodes from the Blood ledger, with votes | **waits for the ledger**; a file until then |
 | 7. XDP between two real machines | to do: it needs a second machine |
 | 8. Somebody from outside looks at the seal | to do, before it carries what matters |
-| 9. As a Hero service: hero_proc, methods, messages between services | to do, before it can take the place of `hmycelium` |
+| 9. Messages between services | to do, before it can take the place of `hmycelium` |
 
 ## Decided on 1 January 2027
 
 - It is our own network. It does not work together with the old one, and we install it on our own machines.
 - Supernodes agree together on a new supernode. The Blood ledger will hold their list and the votes.
 - Sealed at the source, opened at the destination, and XDP between the supernodes.
+- The lines do not show which addresses talk. It was measured first, and then built.
 
 ## To decide
 
-**May the line between supernodes show which addresses talk?** It makes XDP simple. Advice: hide them, and measure first what that costs.
+- Which second machine is there for the test between two real ones?
+- How large a share of the votes does a new supernode need? Advice: two thirds.
+- Who writes the ledger first, and is its DNS the source of names?
 
 ## Run it again
 

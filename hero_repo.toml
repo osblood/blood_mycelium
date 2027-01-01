@@ -55,3 +55,41 @@ dependencies = []
 name = "hmycelium"
 server_args = ["--server"]
 description = "The node (--server) and the command line."
+
+[[services]]
+name = "mycelium_edge"
+path = "services/mycelium_edge"
+display = "Mycelium Edge"
+description = "This machine in the network of supernodes."
+version = "0.1.0"
+status = "construction"
+prefix = ""
+purpose = ["rpc"]
+implementation = "other"
+sockets = []
+dioxuswidgets = []
+dependencies = []
+
+[[services.binaries]]
+name = "hmycelium_edge"
+server_args = ["--server"]
+description = "The edge (--server) and the command line."
+
+[[services]]
+name = "mycelium_supernode"
+path = "services/mycelium_supernode"
+display = "Mycelium Supernode"
+description = "Passes sealed packets on between machines."
+version = "0.1.0"
+status = "construction"
+prefix = ""
+purpose = ["rpc"]
+implementation = "other"
+sockets = []
+dioxuswidgets = []
+dependencies = []
+
+[[services.binaries]]
+name = "hmycelium_supernode"
+server_args = ["--server"]
+description = "The supernode (--server) and the command line."

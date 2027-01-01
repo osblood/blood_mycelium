@@ -1,0 +1,44 @@
+O:
+format  = "hero.intent/1"
+level   = "domain"
+module  = "mycelium_supernode"
+domain  = "supernode"
+summary = "A supernode: which machines and other supernodes it knows, and how many packets it passes on"
+
+purposes = [
+  "does this supernode work",
+  "how many machines are at this supernode",
+  "at which supernode is a machine",
+  "does the kernel pass the packets on",
+  "give a supernode the list of all supernodes",
+]
+
+[[method]]
+name    = "status_get"
+summary = "Number, key, machines and links of this supernode, and what is wrong"
+purposes = ["is this supernode on the list", "how many machines does this supernode know"]
+
+[[method]]
+name    = "settings_set"
+summary = "Change port, fast interfaces and the list of supernodes"
+purposes = ["let the kernel pass packets on at an interface", "change the port of a supernode"]
+
+[[method]]
+name    = "supernodes_set"
+summary = "Replace the list of supernodes"
+purposes = ["add a supernode to the list", "take a supernode off the list"]
+
+[[method]]
+name    = "supernode_list"
+summary = "All other supernodes and whether they answer"
+purposes = ["which supernodes do not answer", "do the supernodes answer"]
+
+[[method]]
+name    = "edge_find"
+summary = "At which supernode a machine is"
+purposes = ["where is a machine with this address", "which supernode has this machine"]
+
+[[method]]
+name    = "traffic_get"
+summary = "Packets passed on by the program and by the kernel, and those that were not"
+purposes = ["how many packets does this supernode pass on", "how many packets were refused"]

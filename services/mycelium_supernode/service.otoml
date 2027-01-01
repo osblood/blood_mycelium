@@ -1,0 +1,17 @@
+O:
+format      = "hero.service/1"
+name        = "mycelium_supernode"
+title       = "Mycelium Supernode"
+line        = "Passes sealed packets between machines"
+description = "A machine with a public address that knows where every other machine of the network is, and passes their packets on. It can open none of them. With the kernel of Linux doing the work when it may (XDP)."
+status      = "construction"
+tags        = []
+
+[[programs]]
+name = "hmycelium_supernode"
+kind = "daemon"
+dir  = "supernode"
+line = "The supernode (--server) and the command line."
+
+[run]
+args = ["--server"]

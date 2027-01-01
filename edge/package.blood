@@ -1,13 +1,16 @@
-/// The program of an edge: a machine in the network.
+/// The service of an edge: this machine in the network of supernodes, and its command line.
 Package {
     name: "hmycelium_edge"
     entry: "hmycelium_edge.main"
-    ffi: Ffi { symbols: [] }
+    // services/mycelium_edge in the program: gen/carried.c is made by `make gen`.
+    ffi: Ffi { symbols: ["hero_carried_*"], common: Link { c_sources: ["gen/carried.c"], include_dirs: ["gen"] } }
     deps: [
         Dep { name: "edge_seal", source: .Path { path: "../lib/edge_seal" }, allow_ffi: true },
         Dep { name: "fast_relay", source: .Path { path: "../lib/fast_relay" }, allow_ffi: true },
         Dep { name: "supernode_net", source: .Path { path: "../lib/supernode_net" }, allow_ffi: true },
-        Dep { name: "node_program", source: .Path { path: "../lib/node_program" }, caps: [.Fs], allow_ffi: true },
-        Dep { name: "mycelium_node", source: .Path { path: "../lib/mycelium_node" }, allow_ffi: true },
+        Dep { name: "node_program", source: .Path { path: "../lib/node_program" }, caps: [.Fs, .Net], allow_ffi: true },
+        Dep { name: "mycelium_node", source: .Path { path: "../lib/mycelium_node" }, caps: [.Net, .Clock], allow_ffi: true },
+        Dep { name: "rpcbin" },
+        Dep { name: "command_line" },
     ]
 }

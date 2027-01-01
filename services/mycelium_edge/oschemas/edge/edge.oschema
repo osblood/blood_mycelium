@@ -1,0 +1,100 @@
+# mycelium_edge.edge — this machine in the network of supernodes
+
+# A supernode as all agree on it
+Supernode = {
+  number:    u32  # 0 to 65000
+  key:       str  # its public key, 128 hex digits
+  endpoint:  str  # where it is reached, such as 203.0.113.7:9660 or [2001:db8::7]:9660
+  area:      str  # for people, such as europe; "" = not said
+}
+
+# What the edge is told to do. It is kept, and used at each start
+Settings = {
+  on:          bool         # false = not in the network, no interface
+  port:        u16          # its port (UDP); 0 = it takes one
+  discovery:   bool         # finds machines on the own network, and lets them find it
+  interface:   str          # name of the network interface; "" = none: then no program can use the network
+  supernodes:  [Supernode]  # all that there are; [] = only the own network
+  allow_all:   bool         # true = everybody may talk with this machine
+  allowed:     [str]        # whole addresses of who may, when allow_all is false; [] = nobody
+}
+
+# Who this machine is, and whether all goes well
+Status = {
+  on:                bool
+  key?:              str   # its public key, 128 hex digits; ?=off
+  address?:          str   # its address in 600::/7, for ever; ?=off
+  port?:             u16   # ?=off
+  attached:          bool  # a supernode has it, so all others can reach it
+  supernode?:        u32   # number of that one; ?=none
+  supernode_us?:     u64   # microseconds there and back; ?=none
+  ready:             u32   # links with supernodes; the second is for when the first is gone
+  neighbours:        u32   # machines on the own network
+  trouble:           str   # "" = all goes well
+  interface:         str   # "" = none wanted
+  interface_up:      bool
+  interface_trouble: str   # "" = nothing
+}
+
+# first = packets go over it, second = stands ready, known = on the list
+LinkState = "first" | "second" | "known"
+
+SupernodeLink = {
+  number:    u32
+  endpoint:  str
+  area:      str
+  state:     LinkState
+  us?:       u64  # microseconds there and back; ?=it did not answer lately
+}
+
+# A machine on the own network
+Neighbour = {
+  address:   str
+  endpoint:  str
+}
+
+# A machine with which this one talked in the last ten minutes
+Peer = {
+  address:    str
+  sealed:     bool  # there are keys with it
+  straight:   bool  # without a supernode between
+  idle_secs:  u64
+}
+
+# Packets since the edge was switched on
+Traffic = {
+  sent:       u64  # of this machine
+  straight:   u64  # of those, tried without a supernode
+  received:   u64
+  refused:    u64  # false, repeated, or from somebody who may not
+  not_ours:   u64  # of this machine, for somewhere else
+  moves:      u64  # to another supernode
+}
+
+Ping = {
+  to:         str
+  wait_secs:  u32 = 5  # at most 60
+}
+
+PingResult = {
+  us:        u64   # microseconds there and back
+  straight:  bool  # without a supernode between
+}
+
+service Edge {
+  version:     "0.1.0"
+  description: "This machine in the network of supernodes: its address, its supernode, who may talk with it, and its network interface."
+
+  status_get()                                    -> Status           @auth(public)              @readonly # who this machine is, and what is wrong if anything
+  settings_get()                                  -> Settings         @auth("mycelium.settings") @readonly # what the edge was told to do
+  settings_set(settings: Settings)                -> Status           @auth("mycelium.settings")           # keep these and use them now; links only go down when port, interface, discovery or on change
+  supernodes_set(supernodes: [Supernode])         -> Status           @auth("mycelium.settings")           # the whole list, in place of the one of before; links that are still on it stay up
+  address_allow(address: str)                     -> Settings         @auth("mycelium.settings")           # lets this machine in; counts when allow_all is false
+  address_refuse(address: str)                    -> Settings         @auth("mycelium.settings")           # takes it off the list again
+
+  supernode_list()                                -> [SupernodeLink]  @auth("mycelium.look")     @readonly # all supernodes, and how far they are
+  neighbour_list()                                -> [Neighbour]      @auth("mycelium.look")     @readonly # machines that were found on the own network
+  peer_list()                                     -> [Peer]           @auth("mycelium.look")     @readonly # machines this one talks with
+  traffic_get()                                   -> Traffic          @auth("mycelium.look")     @readonly # what was sent, came, and was refused
+  ping(ping: Ping)                                -> PingResult       @auth("mycelium.look")     @readonly # how long it takes to another machine and back; that one needs its interface
+}

@@ -5,7 +5,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
-#include <signal.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -92,11 +91,6 @@ int32_t node_send(int32_t fd, const uint8_t *b, size_t len) {
 /* Microseconds that only go forward, and nanoseconds of the real time. */
 int64_t node_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
 int64_t node_wall(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec; }
-/* A request to stop ends the loop and not the program, so that it can say goodbye. */
-static volatile sig_atomic_t stop;
-static void on_stop(int s) { (void)s; stop = 1; }
-void node_begin(void) { struct sigaction a = {.sa_handler = on_stop}; sigaction(SIGTERM, &a, NULL); sigaction(SIGINT, &a, NULL); signal(SIGPIPE, SIG_IGN); }
-int32_t node_stopped(void) { return stop; }
 /* A file that only its owner can read, and that is not there yet. */
 int32_t node_keep(const uint8_t *path, size_t path_len, const uint8_t *b, size_t len) {
     char p[4096];

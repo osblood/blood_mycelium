@@ -1,0 +1,82 @@
+/// The commands for people. They call the running edge; only `interface` works by itself, for root.
+namespace hmycelium_edge
+
+priv fn call(name: str, args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let (peer, opened) = node_program.peer_of(name)?
+        defer { if opened { command_line.disconnect(peer) ?? () } }
+        let code = provide { hmycelium_edge.edge.EdgeApi.Remote(peer) } { own(args)? }
+        code ?? command_line.wrong_command(name)
+    } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
+}
+/// 0 when nothing is wrong.
+priv fn say_status(s: edge.Status) -> u8 needs { std.sys.Stdio } {
+    let good = s.trouble.is_empty() && s.interface_trouble.is_empty()
+    if s.on {
+        node_program.show([
+            ["key", s.key.clone() ?? ""], ["address", s.address.clone() ?? ""], ["port", "${s.port ?? 0}"],
+            ["supernode", if s.supernode is .Some(n) { "$n${if s.supernode_us is .Some(us) { ", ${node_program.millis(us)} ms" } else { "" }}${if s.attached { "" } else { ", it does not have us yet" }}" } else { "none" }],
+            ["ready", "${s.ready}"], ["neighbours", "${s.neighbours}"], ["interface", if s.interface.is_empty() { "none: no program can use the network" } else { "${s.interface} ${if s.interface_up { "is up" } else { "is not up" }}" }],
+        ])
+    } else { command_line.say("off") }
+    for t in [s.trouble.clone(), s.interface_trouble.clone()] { if !t.is_empty() { command_line.say(t) } }
+    if good { 0 } else { 1 }
+}
+/// The exit code, or nothing when there is no such command.
+priv fn own(args: Vec<str>) -> Option<u8> needs { edge.EdgeApi, std.sys.Stdio, std.sys.Fs } fails { rpcbin.Fault } {
+    let n = args.len()
+    match args[0] {
+        "status" if n == 1 => return .Some(say_status(edge.EdgeApi.status_get()?)),
+        "status" if n == 2 && args[1] == "--json" => command_line.say(std.json.encode(edge.EdgeApi.status_get()?)),
+        "traffic" if n == 2 && args[1] == "--json" => command_line.say(std.json.encode(edge.EdgeApi.traffic_get()?)),
+        "supernodes" if n == 1 => node_program.show([["${k.number}", match k.state { .First => "first", .Second => "second", .Known => "-" }, if k.us is .Some(us) { "${node_program.millis(us)} ms" } else { "no answer" }, k.endpoint.clone(), k.area.clone()] for k in edge.EdgeApi.supernode_list()?]),
+        "supernodes" if n == 2 => {
+            let all = node_program.list_from(args[1]) catch { node_program.Wrong { why } => fail node_program.wrong(why) }
+            let _ = edge.EdgeApi.supernodes_set([edge.Supernode { number: k.number, key: k.public.text(), endpoint: k.at.text(), area: k.area.clone() } for k in all])?
+            command_line.say("${all.len()} supernodes")
+        },
+        "neighbours" if n == 1 => node_program.show([[x.address.clone(), x.endpoint.clone()] for x in edge.EdgeApi.neighbour_list()?]),
+        "peers" if n == 1 => node_program.show([[p.address.clone(), if p.straight { "straight" } else { "over a supernode" }, if p.sealed { "sealed" } else { "no keys yet" }, "${p.idle_secs} s ago"] for p in edge.EdgeApi.peer_list()?]),
+        "traffic" if n == 1 => {
+            let t = edge.EdgeApi.traffic_get()?
+            node_program.show([["sent", "${t.sent}"], ["straight", "${t.straight}"], ["received", "${t.received}"], ["refused", "${t.refused}"], ["not ours", "${t.not_ours}"], ["moves", "${t.moves}"]])
+        },
+        "allow" if n == 2 => say_allowed(edge.EdgeApi.address_allow(args[1])?),
+        "refuse" if n == 2 => say_allowed(edge.EdgeApi.address_refuse(args[1])?),
+        "ping" if n == 2 => { let r = edge.EdgeApi.ping(edge.Ping { to: args[1].clone(), wait_secs: 5 })?; command_line.say("there and back in ${node_program.millis(r.us)} ms, ${if r.straight { "straight" } else { "over a supernode" }}") },
+        "settings" if n == 1 => {
+            let s = edge.EdgeApi.settings_get()?
+            node_program.show([["on", "${s.on}"], ["port", "${s.port}"], ["discovery", "${s.discovery}"], ["interface", node_program.or_none(s.interface)], ["supernodes", "${s.supernodes.len()}"]])
+            say_allowed(s)
+        },
+        "set" if n == 3 => {
+            let s = edge.EdgeApi.settings_get()?
+            match args[1] {
+                "on" => s.on = node_program.yes(args[2])?,
+                "port" => s.port = node_program.count(args[2], 65535)?.to_u16(),
+                "discovery" => s.discovery = node_program.yes(args[2])?,
+                "interface" => s.interface = if args[2] == "-" { "" } else { args[2].clone() },
+                "allow_all" => s.allow_all = node_program.yes(args[2])?,
+                _ => return .None,
+            }
+            return .Some(say_status(edge.EdgeApi.settings_set(s)?))
+        },
+        _ => return .None,
+    }
+    .Some(0)
+}
+priv fn say_allowed(s: edge.Settings) needs { std.sys.Stdio } {
+    command_line.say(if s.allow_all { "everybody may talk with this machine${if s.allowed.is_empty() { "" } else { "; the list counts after `set allow_all off`" }}" } else { "only these may talk with this machine:" })
+    for a in s.allowed { command_line.say("  $a") }
+}
+/// `interface make NAME USER ADDRESS` and `interface remove NAME`: for root, so that the edge of a user needs no rights.
+priv fn interface(name: str, args: Vec<str>) -> u8 needs { mycelium_node.Wires, std.sys.Stdio } {
+    let n = args.len()
+    let bad: str = ""
+    if n == 3 && args[1] == "remove" { bad = mycelium_node.drop_interface(args[2]) } else if n == 5 && args[1] == "make" {
+        if args[2].is_empty() || !node_program.is_interface(args[2]) { bad = "`${args[2]}` cannot be the name of an interface" }
+        else if node_program.address_in(args[4]) is .Some(a) { bad = mycelium_node.keep_interface(args[2], args[3], mycelium_node.Address { hi: a.hi, lo: a.lo }, .Some(mycelium_node.Subnet { hi: NET.hi, lo: 0, bits: 7 })) }
+        else { bad = "`${args[4]}` is not the address of an edge: see `status`" }
+    } else { return command_line.wrong_command(name) }
+    if bad.is_empty() { 0 } else { std.sys.Stdio.eprintln(bad); 1 }
+}

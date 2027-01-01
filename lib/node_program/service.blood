@@ -1,0 +1,85 @@
+/// What both services keep and say in the same way.
+namespace node_program
+
+pub fn wrong(text: str) -> rpcbin.Fault { rpcbin.Fault { status: 1, code: -32602, text: text.clone() } }
+pub fn broken(text: str) -> rpcbin.Fault { rpcbin.Fault { status: 1, code: -32603, text: text.clone() } }
+pub fn late(text: str) -> rpcbin.Fault { rpcbin.Fault { status: 1, code: -32002, text: text.clone() } }
+
+pub const KEY_FILE: str = "secret.key"
+priv const SETTINGS_FILE: str = "settings.json"
+
+/// Tests give their nodes names of their own; the name is that of the socket, of the folder and in each method id.
+pub fn service_name(usual: str) -> str needs { std.sys.Env } {
+    let n = std.sys.Env.var("MYCELIUM_TEST_NAME") ?? ""
+    if n.starts_with("test_") { n } else { usual.clone() }
+}
+/// Where the service `name` of this user keeps its files.
+pub fn folder_of(name: str) -> str needs { std.sys.Env } { "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? ""}/hero/var"}/$name" }
+
+/// The settings that were kept, or the first ones. A file that is not right is no reason to begin with others: that would throw it away.
+pub fn kept<T: std.Json>(folder: str, move first: T) -> T needs { std.sys.Fs } fails { rpcbin.Fault } {
+    let file = "$folder/$SETTINGS_FILE"
+    let text = std.sys.Fs.read_text(file) catch { std.sys.IoError { kind: .NotFound, .. } => return first, std.sys.IoError { kind, .. } => fail broken("$file: $kind"), e => fail broken("$file: $e") }
+    std.json.decode<T>(text) catch { e => fail broken("$file: $e") }
+}
+pub fn keep<T: std.Json>(folder: str, s: T) needs { std.sys.Fs } fails { rpcbin.Fault } {
+    std.sys.Fs.write_atomic("$folder/$SETTINGS_FILE", std.bytes.of_str(std.json.encode(s))) catch { std.sys.IoError { kind, .. } => fail broken("the settings could not be kept: $kind") }
+}
+
+/// The secret of the node, 64 hex digits in a file that only its owner can read. The first time it is made.
+pub fn kept_secret(folder: str) -> Vec<u8> needs { std.sys.Fs, edge_seal.Crypto, Udp } fails { rpcbin.Fault } {
+    let file = "$folder/$KEY_FILE"
+    let is_there = std.sys.Fs.exists(file) catch { std.sys.IoError { kind, .. } => fail broken("$file: $kind") }
+    if !is_there {
+        let .Some(s) = edge_seal.random(edge_seal.KEY) else { fail broken("this machine gives no random numbers") }
+        let e = Udp.make(std.bytes.of_str(file), std.bytes.of_str(std.enc.hex_str(s)))
+        if e != 0 { fail broken("$file could not be made: error ${-e}") }
+    }
+    read_secret(file)?
+}
+pub fn read_secret(file: str) -> Vec<u8> needs { std.sys.Fs } fails { rpcbin.Fault } {
+    let text: Option<str> = try std.sys.Fs.read_text(file)
+    let .Some(t) = text else { fail broken("$file: cannot be read") }
+    let b = std.enc.hex_decode_vec(t.trim()) ?? []
+    if b.len() != edge_seal.KEY { fail broken("$file is not a secret of a node: it has 64 hex digits") }
+    b
+}
+
+/// The session of the command line: who can read the secret owns the node. So it can be managed while no router runs. Everybody else
+/// is looked up at the router.
+pub fn owner_session(secret: [u8]) -> Vec<u8> { std.hash.blake3_derive_key("mycelium 2027 command line", secret).to_vec().slice(0, 16) }
+/// Takes the same time wherever they differ.
+pub fn is_same(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    let d: u8 = 0
+    for i in 0..a.len { d |= a[i] ^ b[i] }
+    d == 0
+}
+/// The running service, for a command: as its owner, or else with a session of the router, which is then to be closed.
+pub fn peer_of(name: str) -> (rpcbin.Peer, bool) needs { std.sys.Net, std.sys.Env, std.sys.Fs } fails { rpcbin.Fault } {
+    let mine: Option<Vec<u8>> = try read_secret("${folder_of(name)}/$KEY_FILE")
+    if mine is .Some(s) { (rpcbin.Peer { service: name.clone(), path: rpcbin.socket_of(name), session: owner_session(s) }, false) } else { (command_line.connect(name)?, true) }
+}
+
+/// Text in columns, each as wide as its widest value.
+pub fn show(rows: Vec<Vec<str>>) needs { std.sys.Stdio } {
+    let wide: Vec<u64> = []
+    for r in rows { for i in 0..r.len() { if i == wide.len() { wide.push(0) }; wide[i] = std.num.max(wide[i], r[i].len()) } }
+    for r in rows { command_line.say(std.text.trim_end(std.text.join(["${r[i]}${" ".repeat(wide[i] - r[i].len())}" for i in 0..r.len()], "  "))) }
+}
+pub fn count(text: str, most: u64) -> u64 fails { rpcbin.Fault } { number_in(text, most) ?? fail wrong("`$text` is not a number from 0 to $most") }
+pub fn yes(text: str) -> bool fails { rpcbin.Fault } { match text { "true" | "on" | "yes" => true, "false" | "off" | "no" => false, _ => fail wrong("`$text`: say on or off") } }
+/// Microseconds as milliseconds.
+pub fn millis(us: u64) -> str { let rest = "${us % 1000}"; "${us / 1000}.${"0".repeat(3 - rest.len())}$rest" }
+pub fn or_none(text: str) -> str { if text.is_empty() { "-" } else { text.clone() } }
+
+pub fn is_interface(name: str) -> bool {
+    if name.len() > 15 { return false }
+    for i in 0..name.len() { let c = name.byte(i); if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') { return false } }
+    true
+}
+pub fn address_in(text: str) -> Option<edge_seal.Address> {
+    let .Ok(a) = try std.sys.Ipv6Addr.parse(text) else { return .None }
+    let x = edge_seal.Address { hi: a.hi, lo: a.lo }
+    if x.is_ours() { .Some(x) } else { .None }
+}
