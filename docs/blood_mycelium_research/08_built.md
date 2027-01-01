@@ -14,6 +14,7 @@
 ```bash
 make supernodes             # builds both
 make test-supernodes        # needs sudo
+make simulate               # 20 supernodes and 100 edges in one container, five minutes
 ```
 
 How to use them is in the manual, chapter *The network of supernodes*. They are Hero services as all others: methods with a schema, called through hero_router, and run by hero_proc.
@@ -23,9 +24,13 @@ How to use them is in the manual, chapter *The network of supernodes*. They are 
 1. It calls on its own network, and measures how far each supernode is.
 2. It makes a link with the closest one and with the next. It signs a row: "I am at 2".
 3. A packet for somebody on the same network goes straight. Else it goes to the supernode.
-4. When a supernode is silent for 2.6 seconds, the second one takes over.
+4. When a supernode is silent for 2.6 seconds, the second one takes over. One that stops on purpose says so, and then nothing is silent.
+5. When both are gone, it asks all others, and takes the first that answers.
+6. Is it far from home after that, it asks the closer ones every five seconds, and goes back.
 
 ## What was tested
+
+Twenty supernodes and a hundred edges together, with all that can go wrong: [Simulated](09_simulated.md).
 
 With the real apps, on one machine:
 

@@ -1,0 +1,5 @@
+# Says what was good, and fails when something was not.
+flow blood_mycelium_sim_verdict "The verdict"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='verdict')
+output said = done.said

@@ -1,0 +1,5 @@
+# All have to be well again, and each edge has to reach each other one.
+flow blood_mycelium_sim_after "Look again after all of it"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='after')
+output said = done.said

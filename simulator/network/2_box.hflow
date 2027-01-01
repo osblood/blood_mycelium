@@ -1,0 +1,46 @@
+# The one container. It is root inside and nobody outside, and has no network but those that it makes itself.
+flow blood_mycelium_sim_box "Start the container"
+
+input box: string
+input repo: string
+input tag: string
+# The checkout: its target/sim_bin has the services, the traffic program and world.py, and target/simulator gets the results.
+input checkout: string
+input cpus: float
+
+there = hero_system_sal.container.container_list(req={all=true})
+    label "Is one left of a run that was broken off"
+
+left = there.filter(c, c.?name.orValue('') == box).map(c, c.id)
+
+old = each left -> sim_gone(id=item)
+    max 2
+
+started = hero_system_sal.container.container_run(req={wait=false, spec={name=box, image=repo + ':' + tag, pull=false, init=true, privileged=true, network='none', cpus=cpus, memory_bytes=8589934592u, labels={'test': 'blood_mycelium'}, devices=[{host='/dev/net/tun', container='/dev/net/tun'}], cmd=['sleep', 'infinity'], mounts=[{source=checkout + '/target/sim_bin', target='/sim/bin', read_only=true}, {source=checkout + '/target/simulator', target='/out', read_only=false}]}})
+    label "Start the container"
+    after old
+    no retry
+
+running = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=60000u})
+    label "Wait for it"
+    timeout 70s
+    expect running.state == 'succeeded'
+    no retry
+
+# A container gets 2,048 threads, and 120 nodes need more. From inside that cannot be changed.
+more = hero_system_sal.cmd.cmd_exec(req={program='podman', args=['update', '--pids-limit', '8000', box]})
+    label "Let it have 8,000 threads"
+    after running
+    no retry
+
+more_done = hero_system_sal.op.op_wait(req={op_id=more.op_id, timeout_ms=30000u})
+    label "Wait for that"
+    expect more_done.state == 'succeeded'
+    no retry
+
+output state = running.state
+
+flow sim_gone "Remove a container"
+input id: string
+gone = hero_system_sal.container.container_remove(req={id=id, force=true, volumes=true})
+output gone

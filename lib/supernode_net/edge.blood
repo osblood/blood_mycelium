@@ -21,6 +21,10 @@ priv const SAY_BACK: i64 = 2000
 priv const CALLED_FOR: i64 = 100000
 priv const CALL_EVERY: i64 = 30000
 priv const PROBE_EVERY: i64 = 60000
+/// Closer ones that did not answer are asked again so often: an edge that had to go far comes back soon.
+priv const CLOSER_EVERY: i64 = 5000
+/// With a new list, so long also those that never answered: they may just be starting.
+priv const NEW_FOR: i64 = 60000
 priv const PROBE_FOR: i64 = 90000
 priv const PROBES: u64 = 64
 priv const NOT_AGAIN: i64 = 10000
@@ -40,6 +44,8 @@ pub struct Link {
     priv ours: fast_relay.TagKey, priv theirs: fast_relay.TagKey = fast_relay.TagKey {},
     /// The counter that the supernode has of us, and what it said to it.
     priv has: u64 = 0, priv status: u8 = NOT_HERE, pub us: i64, priv since: i64, priv pinged: i64 = 0, priv told: i64 = 0,
+    /// It said that it is going to stop.
+    priv left: bool = false,
 }
 priv struct Peer {
     who: edge_seal.Address,
@@ -50,7 +56,8 @@ priv struct Peer {
     direct: fast_relay.Endpoint = fast_relay.Endpoint {}, direct_at: i64 = 0, direct_sent: i64 = 0, used: i64,
 }
 priv struct Neighbour { public: edge_seal.Public, at: fast_relay.Endpoint, heard: i64 }
-priv struct Far { known: Known, us: i64 = 0, heard: i64 = 0, failed: i64 = 0 }
+/// `best`: the shortest time ever seen. One answer can come late, when a question waited in a box on the way: it is then asked again soon.
+priv struct Far { known: Known, us: i64 = 0, best: i64 = 0, heard: i64 = 0, failed: i64 = 0 }
 
 @derive(std.Copy) pub struct EdgeCounts { pub sent: u64 = 0, pub received: u64 = 0, pub sent_direct: u64 = 0, pub refused: u64 = 0, pub not_ours: u64 = 0, pub moves: u64 = 0 }
 
@@ -67,7 +74,7 @@ pub struct Edge {
     pub links: Vec<Link> = [], priv far: Vec<Far> = [],
     priv peers: Vec<Peer> = [], priv peer_at: std.SecureMap<edge_seal.Address, u64>, priv around: std.SecureMap<edge_seal.Address, Neighbour>,
     priv row: Option<Row> = .None, priv signed_at: i64 = 0, pub counter: u64 = 0,
-    priv nonce: u64 = 0, priv probed: i64 = 0, priv called: i64 = 0, priv moved: i64 = 0, priv calls_made: u64 = 0, priv tokens: u64 = NEW_PEERS_A_SECOND, priv filled: i64 = 0,
+    priv nonce: u64 = 0, priv probed: i64 = 0, priv closer_at: i64 = 0, priv listed: i64 = 0, priv called: i64 = 0, priv moved: i64 = 0, priv calls_made: u64 = 0, priv tokens: u64 = NEW_PEERS_A_SECOND, priv filled: i64 = 0,
 }
 pub fn edge_of(me: edge_seal.Identity, key: std.crypto.SipKey) -> Edge needs { edge_seal.Crypto } {
     let nonce = std.bytes.load_u64_be(edge_seal.random(8) ?? Vec.filled(8, 0u8), 0)
@@ -84,6 +91,7 @@ pub fn Edge.set_known(mut e: Edge, all: Vec<Known>) needs { edge_seal.Crypto } {
     }
     e.far = far
     e.probed = 0
+    e.listed = e.now
     let i: u64 = 0
     while i < e.links.len() {
         let there = false
@@ -167,7 +175,7 @@ pub fn Edge.hear(mut e: Edge, from: fast_relay.Endpoint, m: [u8]) needs { edge_s
         fast_relay.DIRECT => e.hear_edge(h, body, .Some(from)),
         fast_relay.LINK => for i in 0..e.links.len() { if e.links[i].number == h.from && e.links[i].at == from { e.hear_link(i, body); return () } },
         fast_relay.PROBED => if body.len == 16 && std.bytes.load_u64_be(body, 0) == e.nonce {
-            for i in 0..e.far.len() { if e.far[i].known.at == from { e.far[i].heard = e.now; e.far[i].us = std.num.max(e.us - std.bytes.load_u64_be(body, 8).to_i64(), 1) } }
+            for i in 0..e.far.len() { if e.far[i].known.at == from { e.far[i].heard = e.now; e.far[i].us = std.num.max(e.us - std.bytes.load_u64_be(body, 8).to_i64(), 1); e.far[i].best = if e.far[i].best == 0 { e.far[i].us } else { std.num.min(e.far[i].best, e.far[i].us) } } }
         },
         fast_relay.CALL => e.hear_call(from, body, true),
         fast_relay.CALLED => e.hear_call(from, body, false),
@@ -282,6 +290,7 @@ priv fn Edge.hear_link(mut e: Edge, i: u64, body: [u8]) needs { edge_seal.Crypto
     }
     for m in sends { e.link_out(i, m) }
     if e.links[i].talk.turn != was { e.links[i].pinged = 0; e.links[i].told = 0; e.work_link(i) }
+    if text.len() == 1 && text[0] == LEAVE { e.is_left(i); return () }
     if text.len() == 34 && text[0] == PONG {
         let us = std.num.max(e.us - std.bytes.load_u64_be(text, 1).to_i64(), 1)
         e.links[i].us = if e.links[i].us == 0 { us } else { (e.links[i].us * 7 + us) / 8 }
@@ -289,6 +298,21 @@ priv fn Edge.hear_link(mut e: Edge, i: u64, body: [u8]) needs { edge_seal.Crypto
         e.links[i].has = std.bytes.load_u64_be(text, 25)
         e.links[i].status = text[33]
     }
+}
+/// The supernode is going to stop. Until it does, it still brings what is on its way.
+priv fn Edge.is_left(mut e: Edge, i: u64) needs { edge_seal.Crypto } {
+    for k in 0..e.far.len() { if e.far[k].known.number == e.links[i].number { e.far[k].failed = e.now; e.far[k].heard = 0 } }
+    e.links[i].left = true
+    if i == 0 && e.links.len() == 2 && e.links[1].talk.is_up(e.now) && e.links[1].theirs.is_set() && !e.links[1].left { e.change_places() }
+}
+/// The second becomes the first.
+priv fn Edge.change_places(mut e: Edge) needs { edge_seal.Crypto } {
+    let l = e.links[1].clone()
+    e.links[1] = e.links[0].clone()
+    e.links[0] = l
+    e.counts.moves += 1
+    e.moved = e.now
+    e.work_link(0)
 }
 /// Keeps a link warm, and says to the first one that we are there, until it says so too.
 priv fn Edge.work_link(mut e: Edge, i: u64) needs { edge_seal.Crypto } {
@@ -325,14 +349,20 @@ pub fn Edge.clock_is_wrong(e: Edge) -> bool { !e.links.is_empty() && e.links[0].
 priv fn Edge.probe(mut e: Edge) {
     let n = e.far.len()
     if n == 0 { return () }
-    // With very many, others each time.
-    let at = if n <= PROBES { 0 } else { (e.nonce ^ e.us.to_u64()) % n }
-    for k in 0..std.num.min(n, PROBES) {
-        let b = std.bytes.Bytes.with_capacity(16)
-        b.push_u64_be(e.nonce)
-        b.push_u64_be(e.us.to_u64())
-        e.out.push(Out { to: e.far[(at + k) % n].known.at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.PROBE, dst: edge_seal.Address {}, src: edge_seal.Address {} }, fast_relay.TagKey {}, b.view_of()) })
-    }
+    if n <= PROBES { for k in 0..n { e.probe_one(k) }; return () }
+    // With very many: the closest ones that we know, and others each time.
+    let near: Vec<(i64, u64)> = []
+    for k in 0..n { if e.far[k].best > 0 { near.push((e.far[k].best, k)) } }
+    near.sort_by() { a, b => a.0.cmp(b.0) }
+    for k in 0..std.num.min(near.len(), PROBES / 2) { e.probe_one(near[k].1) }
+    let at = (e.nonce ^ e.us.to_u64()) % n
+    for k in 0..PROBES / 2 { e.probe_one((at + k) % n) }
+}
+priv fn Edge.probe_one(mut e: Edge, k: u64) {
+    let b = std.bytes.Bytes.with_capacity(16)
+    b.push_u64_be(e.nonce)
+    b.push_u64_be(e.us.to_u64())
+    e.out.push(Out { to: e.far[k].known.at, bytes: fast_relay.packet(fast_relay.Head { kind: fast_relay.PROBE, dst: edge_seal.Address {}, src: edge_seal.Address {} }, fast_relay.TagKey {}, b.view_of()) })
 }
 /// The closest one that answered, is not in use, and did not fail just now.
 priv fn Edge.closest(e: Edge) -> Option<u64> {
@@ -359,7 +389,9 @@ priv fn Edge.tick_links(mut e: Edge) needs { edge_seal.Crypto } {
     let i: u64 = 0
     while i < e.links.len() {
         if e.now - std.num.max(e.links[i].talk.heard, e.links[i].since) > SILENT {
-            for k in 0..e.far.len() { if e.far[k].known.number == e.links[i].number { e.far[k].failed = e.now; e.far[k].heard = 0 } }
+            // What one does, others near it may have done too. So who is there is asked again, and the first to answer are the closest.
+            for k in 0..e.far.len() { e.far[k].heard = 0; if e.far[k].known.number == e.links[i].number { e.far[k].failed = e.now } }
+            e.probed = 0
             e.drop_link(i)
             // The second one takes over at once.
             if i == 0 { e.counts.moves += 1; if !e.links.is_empty() { e.work_link(0) } }
@@ -367,16 +399,16 @@ priv fn Edge.tick_links(mut e: Edge) needs { edge_seal.Crypto } {
     }
     let wants = e.links.len() < 2 && e.links.len() < e.far.len()
     if e.probed == 0 || e.now - e.probed >= if wants { 1000 } else { PROBE_EVERY } { e.probed = e.now; e.probe() }
+    if !e.links.is_empty() && e.now - e.closer_at >= CLOSER_EVERY {
+        e.closer_at = e.now
+        let asked: u64 = 0
+        for k in 0..e.far.len() { if asked < PROBES && (e.far[k].best > 0 && is_much_closer(e.far[k].best, e.links[0].us) || e.far[k].us == 0 && e.now - e.listed < NEW_FOR) && e.far[k].known.number != e.links[e.links.len() - 1].number { asked += 1; e.probe_one(k) } }
+    }
     while e.links.len() < 2 { if e.closest() is .Some(k) { e.open_link(k) } else { break } }
     // A much closer one first becomes the second, and the first only when its link works: nothing is lost by a move.
     if e.links.len() == 2 && e.links[1].talk.is_up(e.now) {
-        if is_much_closer(e.links[1].us, e.links[0].us) && e.links[1].theirs.is_set() {
-            let l = e.links[1].clone()
-            e.links[1] = e.links[0].clone()
-            e.links[0] = l
-            e.counts.moves += 1
-            e.moved = e.now
-            e.work_link(0)
+        if !e.links[1].left && e.links[1].theirs.is_set() && (e.links[0].left || is_much_closer(e.links[1].us, e.links[0].us)) {
+            e.change_places()
         } else if e.now - e.moved >= AFTER_MOVE { if e.closest() is .Some(k) { if is_much_closer(e.far[k].us, e.links[1].us) { e.drop_link(1); e.open_link(k) } } }
     }
     for i in 0..e.links.len() {

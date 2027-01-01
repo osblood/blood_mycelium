@@ -4,7 +4,7 @@ CONTRACT = blood_mycelium
 PKG      = hmycelium
 
 ##@ blood_mycelium
-.PHONY: test-pair performance manual supernodes test-supernodes kernel gen-supernodes gen-check-supernodes
+.PHONY: test-pair performance manual supernodes test-supernodes kernel simulate gen-supernodes gen-check-supernodes
 test-pair: ## Nodes of root and of this user on this machine, with interfaces, messages and speed. Needs sudo and `make release`
 	@integration_test/pair.sh $(CURDIR)/target/hmycelium
 performance: ## Two nodes in boxes, beside the Rust program: 12 minutes. First: make release
@@ -35,6 +35,12 @@ test-supernodes: supernodes ## Both as real services, in networks of their own o
 	@integration_test/relay_same.sh
 	@integration_test/supernodes.py
 	@integration_test/services.sh
+simulate: supernodes ## 20 supernodes and 100 edges in one container, on a small internet of its own: what works, how fast, and what breaks. Five minutes; drives it with hflow; writes docs/blood_mycelium_research/09_simulated.md
+	@mkdir -p target/sim_bin target/simulator
+	@for f in target/hmycelium_edge target/hmycelium_supernode simulator/world.py; do cp $$f target/sim_bin/new && mv -f target/sim_bin/new target/sim_bin/$$(basename $$f); done
+	@gcc -O2 -Wall -Wextra -pthread simulator/load.c -lm -o target/sim_load && mv -f target/sim_load target/sim_bin/load
+	@lab test --hflow --scenario network
+	@python3 simulator/report.py
 kernel: ## After a change of lib/fast_relay/relay.bpf.c: make relay_code.h from it. Needs clang, on Linux
 	@mkdir -p target && clang -O2 -target bpf -mcpu=v3 -I/usr/include/$$(uname -m)-linux-gnu -c lib/fast_relay/relay.bpf.c -o target/relay.o
 	@python3 lib/fast_relay/make_code.py target/relay.o lib/fast_relay/relay_code.h

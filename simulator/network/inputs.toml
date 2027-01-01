@@ -1,0 +1,6 @@
+base = "localhost/test_communicator_box:1"
+repo = "localhost/test_mycelium_sim"
+tag = "1"
+box = "test_mycelium_sim"
+checkout = "/home/builder/hero/code/blood_mycelium"
+cpus = 12.0

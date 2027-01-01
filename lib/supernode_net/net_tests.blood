@@ -201,6 +201,67 @@ test "a supernode stops, and its edges go on with another within three seconds" 
     }
 }
 
+test "a supernode that says goodbye, and one that comes, cost no packet" {
+    provide { edge_seal.Crypto } {
+        let n = net(6, 3, 8)
+        n.run(3000)
+        // All have the keys of each other.
+        for a in 0..6 { for b in 0..6 { if a != b { n.say(a, b, "hi") } } }
+        n.run(500)
+        for i in 0..6 { let _ = n.got(i) }
+        let (sent, got): (u64, u64) = (0, 0)
+        for i in 0..3000 {
+            for a in 0..6 { n.say(a, (a + 1 + i % 5) % 6, "$i"); sent += 1 }
+            if i == 100 { n.supers[0].leave(); n.out_super(0) }
+            if i == 200 { n.supers[0].close(); n.super_on[0] = false }
+            if i == 1000 { n.supers[0] = super_of(who(2, 0), 0, sip(), WALL + n.now * MILLI, n.now); n.supers[0].set_known(n.list); n.super_on[0] = true }
+            n.run(10)
+            for b in 0..6 { got += n.got(b).len() }
+            if i == 199 { for e in n.edges { assert e.links[0].number != 0 } }
+        }
+        n.run(500)
+        for b in 0..6 { got += n.got(b).len() }
+        assert got == sent
+        // It is used again, within seconds.
+        assert n.edges[0].links[0].number == 0 && n.all_attached() && n.all_agree()
+        n.end()
+    }
+}
+
+test "both supernodes of an edge stop at once, and it finds a third one in less than four seconds" {
+    provide { edge_seal.Crypto } {
+        let n = net(4, 4, 9)
+        n.run(3000)
+        n.say(0, 2, "hi")
+        n.run(300)
+        let _ = n.got(2)
+        assert n.edges[0].links[0].number == 0 && n.edges[0].links[1].number == 1
+        n.super_on[0] = false
+        n.super_on[1] = false
+        let (from, first) = (n.now, 0i64)
+        for i in 0..60 { n.say(0, 2, "$i"); n.run(100); if first == 0 && !n.got(2).is_empty() { first = n.now - from } }
+        assert first > 0 && first < 4000
+        n.end()
+    }
+}
+
+test "an answer that comes late does not keep an edge away from its closest supernode" {
+    provide { edge_seal.Crypto } {
+        let n = net(2, 3, 10)
+        n.run(70000)
+        assert n.edges[0].links[0].number == 0
+        // It is gone for a while, and when it is back, its first answer takes half a second.
+        n.super_on[0] = false
+        n.run(5000)
+        assert n.edges[0].links[0].number != 0
+        for k in 0..3 { if n.edges[0].far[k].known.number == 0 { n.edges[0].far[k].us = 500000; n.edges[0].far[k].heard = n.now } }
+        n.super_on[0] = true
+        n.run(20000)
+        assert n.edges[0].links[0].number == 0 && n.all_attached()
+        n.end()
+    }
+}
+
 test "an edge moves to a closer supernode and no packet is lost" {
     provide { edge_seal.Crypto } {
         let n = net(4, 4, 5)

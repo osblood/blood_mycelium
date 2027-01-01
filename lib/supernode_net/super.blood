@@ -12,6 +12,8 @@ priv const WINDOW: u64 = 32
 priv const ROWS_IN_ONE: u64 = 8
 /// Edges of a supernode that started again have so long to come back.
 priv const STALE_FOR: i64 = 60000
+/// A new run of a supernode waits so long for the others. Those that are silent for longer are thought to be gone.
+priv const JOIN_WAIT: i64 = 5000
 pub const MOST_EDGES: u64 = 200000
 /// Handshakes with unknown ones, each second: one costs about a fifth of a millisecond.
 priv const NEW_EACH_SECOND: u64 = 1500
@@ -24,7 +26,7 @@ priv struct Near { who: edge_seal.Address, talk: edge_seal.Talk, at: fast_relay.
 priv struct Other {
     known: Known, talk: edge_seal.Talk, at: fast_relay.Endpoint, ours: fast_relay.TagKey, theirs: fast_relay.TagKey = fast_relay.TagKey {}, beat: i64 = 0, turn: u64 = 0,
     /// What we have of it: the run of it, and up to which change.
-    epoch: u64 = 0, have: u64 = 0, stale_at: i64 = 0,
+    epoch: u64 = 0, have: u64 = 0, last: u64 = 0, stale_at: i64 = 0,
     /// What it has of us, what was sent, and when that last moved.
     acked: u64 = 0, told: u64 = 0, moved: i64 = 0,
 }
@@ -46,10 +48,12 @@ pub struct Super {
     /// This run of it, and the log of its changes: number and edge, in order. One that changed again later stands there twice, and the first is skipped.
     pub epoch: u64, pub version: u64 = 0, priv log: Vec<(u64, edge_seal.Address)> = [],
     priv tokens: u64 = NEW_EACH_SECOND, priv filled: i64 = 0, priv swept: i64 = 0,
+    /// It takes edges: from when it knows where all others are, until it stops.
+    pub ready: bool = false, priv leaving: bool = false, priv started: i64 = 0,
 }
 pub fn super_of(me: edge_seal.Identity, number: u32, key: std.crypto.SipKey, wall: i64, now: i64) -> Super {
     Super {
-        me: me.clone(), number, relay: fast_relay.relay_of(number, key), now, wall, epoch: std.num.max(wall, 1).to_u64(), swept: now,
+        me: me.clone(), number, relay: fast_relay.relay_of(number, key), now, wall, epoch: std.num.max(wall, 1).to_u64(), swept: now, started: now,
         near_at: std.SecureMap.with_key(key), places: std.SecureMap.with_key(key), mine: std.SecureMap.with_key(key),
     }
 }
@@ -92,7 +96,7 @@ pub fn Super.hear(mut s: Super, from: fast_relay.Endpoint, move m: Vec<u8>) need
     let .Some(h) = fast_relay.head_at(m) else { return () }
     match h.kind {
         fast_relay.PACKET => if s.relay.pass(from, mut m) is .Some(to) { s.out.push(Out { to, bytes: move m }) },
-        fast_relay.PROBE => if m.len() == fast_relay.HEAD + 16 { m[1] = fast_relay.PROBED; s.out.push(Out { to: from, bytes: move m }) },
+        fast_relay.PROBE => if m.len() == fast_relay.HEAD + 16 && s.takes() { m[1] = fast_relay.PROBED; s.out.push(Out { to: from, bytes: move m }) },
         fast_relay.LINK => if h.from < fast_relay.SUPERS { if s.other_at.get_cloned(h.from) is .Some(i) { s.hear_other(i, from, m) } } else { s.hear_edge(from, h.from, m[fast_relay.HEAD..m.len()]) },
         _ => (),
     }
@@ -100,10 +104,29 @@ pub fn Super.hear(mut s: Super, from: fast_relay.Endpoint, move m: Vec<u8>) need
 
 // Edges.
 
+/// An edge that comes too early would send to others of whom this one does not know yet where they are.
+priv fn Super.takes(mut s: Super) -> bool {
+    if s.leaving { return false }
+    if s.ready { return true }
+    for o in s.others {
+        if o.talk.is_up(s.now) { if o.epoch == 0 || o.have < o.last { return false } } else if s.now - s.started < JOIN_WAIT { return false }
+    }
+    s.ready = true
+    true
+}
+/// It is going to stop: its edges must go to another one now. Call it a second before [[Super.close]], and pass packets on until then.
+pub fn Super.leave(mut s: Super) needs { edge_seal.Crypto } {
+    s.leaving = true
+    for i in 0..s.nears.len() {
+        let (who, to) = (s.nears[i].who, s.nears[i].at)
+        if s.nears[i].talk.is_up(s.now) { if s.nears[i].talk.send(s.me, fast_relay.under(who, s.me.public.address), [LEAVE], s.wall, s.now) is .Some(x) { s.link(to, x) } }
+    }
+}
 priv fn Super.hear_edge(mut s: Super, from: fast_relay.Endpoint, number: u32, body: [u8]) needs { edge_seal.Crypto } {
     let who = if s.relay.who_has(number) is .Some(w) { w } else {
         // One without a place: it has to say who it is.
         if number != fast_relay.EDGE || body.len == 0 || body[0] != edge_seal.FIRST { return () }
+        if !s.takes() { return () }
         if s.tokens == 0 { s.counts.refused += 1; return () }
         s.tokens -= 1
         let .Some(p) = edge_seal.who_begins(s.me, .Link, .None, body) else { return () }
@@ -224,6 +247,7 @@ priv fn Super.hear_beat(mut s: Super, i: u64, from: fast_relay.Endpoint, text: [
     s.others[i].theirs = fast_relay.tag_key_at(text, 1)
     let (n, hop) = (s.others[i].known.number, fast_relay.Hop { at: from, ours: s.others[i].ours, theirs: s.others[i].theirs })
     s.see_epoch(i, std.bytes.load_u64_be(text, 17))
+    s.others[i].last = std.bytes.load_u64_be(text, 25)
     s.relay.set_super(n, hop)
     s.hear_got(i, std.bytes.load_u64_be(text, 33), std.bytes.load_u64_be(text, 41), true)
 }
@@ -233,6 +257,7 @@ priv fn Super.see_epoch(mut s: Super, i: u64, epoch: u64) {
     if s.others[i].epoch != 0 { s.others[i].stale_at = s.now + STALE_FOR }
     s.others[i].epoch = epoch
     s.others[i].have = 0
+    s.others[i].last = 0
 }
 /// `sure`: it stood in a beat. A word of before can come late, also of an earlier run of it that had more than this one has. So a beat counts
 /// downwards too: to tell something twice is no harm, to think that it was told is.

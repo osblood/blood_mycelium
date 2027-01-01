@@ -22,6 +22,10 @@ For root, so that the edge of a user needs no rights. ADDRESS is that of its edg
   interface make NAME USER ADDRESS    make an interface that stays
   interface remove NAME
 "
+/// Few ask it something at the same time, and each worker is a thread. Some are kept free of what may wait.
+priv const WORKERS: u64 = 12
+priv const RESERVE: u64 = 4
+
 /// `COMMIT` is in `stamp.blood`, which `make` writes.
 priv fn about(carried: rpcbin.Carried) -> command_line.About needs { std.sys.Env } { command_line.About { name: node_program.service_name(NAME), version: VERSION, line: ABOUT, commit: COMMIT, own: OWN, carried: carried.clone() } }
 
@@ -80,7 +84,7 @@ priv fn serve(about: command_line.About) -> u8
 {
     let name = about.name.clone()
     let folder = node_program.folder_of(name)
-    let server = rpcbin.Server { path: rpcbin.socket_of(name), router: rpcbin.router(), service: name.clone(), version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(name), carried: about.carried.clone() }
+    let server = rpcbin.Server { path: rpcbin.socket_of(name), router: rpcbin.router(), service: name.clone(), version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(name), carried: about.carried.clone(), workers: WORKERS, reserve: RESERVE }
     try { std.sys.Fs.make_dir_all(folder)?; attend(server, folder)? } catch {
         rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 },
         std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("$name: $kind"); 1 },

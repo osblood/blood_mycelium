@@ -1,6 +1,9 @@
 /// The loop of the supernode: packets of the network, and what the desk wants. It alone has the supernode, and the tables of the kernel.
 namespace hmycelium_supernode
 
+/// Its edges have so long to go to another supernode, in ms, before this one stops.
+priv const LEAVE_FOR: i64 = 1000
+
 /// Runs until the task is cancelled. Each change that needs another socket, or another number, ends one round of it.
 priv fn turn(me: edge_seal.Identity, board: std.sync.Mutex<Board>) needs { edge_seal.Crypto, fast_relay.Kernel, node_program.Udp, mycelium_node.Wires, std.sys.Clock } {
     while !std.tasks.scope_cancelled() {
@@ -52,7 +55,14 @@ priv fn round(me: edge_seal.Identity, number: u32, first: supernode.Settings, ve
     let (s, seen, fresh, untaken) = (first.clone(), version, true, 0u64)
     let (room, tokens): (Vec<u8>, Vec<u8>) = (Vec.filled(node_program.ROOM, 0u8), Vec.filled(64, 0u8))
     let (ticked, shown): (i64, i64) = (-1000, -1000)
-    while !std.tasks.scope_cancelled() {
+    // It does not stop at once: first its edges go to another one, and what is on its way still goes on.
+    let (ends, left) = (false, 0i64)
+    while left == 0 || x.now - left < LEAVE_FOR {
+        if (ends || std.tasks.scope_cancelled()) && left == 0 {
+            if x.near_edges() == 0 { break }
+            x.leave()
+            left = x.now
+        }
         if fresh { let list: Option<Vec<supernode_net.Known>> = try plan(s); x.set_known(list ?? []) }
         let _ = mycelium_node.Wires.wait(poll, mut tokens, std.num.clamp(100 - (node_program.Udp.us() / 1000 - ticked), 0, 100).to_i32())
         x.now = node_program.Udp.us() / 1000
@@ -83,7 +93,7 @@ priv fn round(me: edge_seal.Identity, number: u32, first: supernode.Settings, ve
         fresh = fresh && asked is .None
         if asked is .Some(.Some((to, v))) {
             let list: Option<Vec<supernode_net.Known>> = try plan(to)
-            if !is_live(s, to) || number_of(list ?? [], me) != .Some(number) { break }
+            if !is_live(s, to) || number_of(list ?? [], me) != .Some(number) { ends = true; continue }
             s = to.clone()
             seen = v
             fresh = true

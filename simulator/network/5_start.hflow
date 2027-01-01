@@ -1,0 +1,5 @@
+# All services start, and each edge finds its two supernodes.
+flow blood_mycelium_sim_start "Start 20 supernodes and 100 edges"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='start')
+output said = done.said

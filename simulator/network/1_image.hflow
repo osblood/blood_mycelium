@@ -1,0 +1,41 @@
+# The image of the simulator: that of all our boxes, with Python and the tools for networks. It is made once, and stays.
+flow blood_mycelium_sim_image "The image of the simulator exists"
+
+input base: string
+input repo: string
+input tag: string
+
+have = hero_system_sal.container.image_list(req={reference=repo + ':' + tag})
+    label "Look for the image"
+
+missing = size(have) == 0
+
+made = hero_system_sal.container.container_run(req={spec={name='test_mycelium_sim_image', image=base, pull=false, cmd=['sh', '-c', 'apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends python3 nftables ethtool conntrack iproute2']}, wait=true})
+    label "Put the tools in"
+    guard missing
+    no retry
+
+done_op = hero_system_sal.op.op_wait(req={op_id=made.op_id, timeout_ms=300000u})
+    label "Wait until they are in"
+    timeout 310s
+    no retry
+
+result = hero_system_sal.container.container_run_result(op_id=made.op_id)
+    label "Did it work"
+    after done_op
+    expect result.?exit_code.orValue(-1) == 0
+    no retry
+
+kept = hero_system_sal.container.container_commit(req={id='test_mycelium_sim_image', repo=repo, tag=tag})
+    label "Keep it as the image"
+    after result
+    guard missing
+    no retry
+
+finally
+gone = hero_system_sal.container.container_remove(req={id='test_mycelium_sim_image', force=true, volumes=true})
+    label "Take the maker away"
+    guard missing
+    no retry
+
+output built_now = missing

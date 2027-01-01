@@ -1,0 +1,5 @@
+# TCP as fast as it goes: some pairs, and 50 connections at once.
+flow blood_mycelium_sim_bulk "Measure the speed"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='bulk')
+output said = done.said

@@ -1,0 +1,52 @@
+# One step of the simulator inside its container. The flow fails when the step does.
+flow blood_mycelium_sim_step "One step of the simulator"
+
+input box: string
+# up, measure, start, quiet, mesh, bulk, faults, after or verdict: see world.py.
+input step: string
+
+fn verdict(code: int, out: string, errout: string) -> string = code == 0 ? 'ok' : 'exit ' + string(code) + ': ' + errout + ' ' + out
+
+started = hero_system_sal.container.container_exec(req={id=box, cmd=['python3', '/sim/bin/world.py', step], timeout_ms=280000u})
+    label "Start the step"
+    no retry
+
+# One wait takes a minute at most, and the longest step two and a half. A wait for what has ended is over at once.
+one = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=55000u})
+    label "Wait until it ends"
+    timeout 70s
+    no retry
+
+two = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=55000u})
+    label "Wait until it ends"
+    after one
+    timeout 70s
+    no retry
+
+three = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=55000u})
+    label "Wait until it ends"
+    after two
+    timeout 70s
+    no retry
+
+four = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=55000u})
+    label "Wait until it ends"
+    after three
+    timeout 70s
+    no retry
+
+finished = hero_system_sal.op.op_wait(req={op_id=started.op_id, timeout_ms=55000u})
+    label "Wait until it ends"
+    after four
+    timeout 70s
+    no retry
+
+res = hero_system_sal.container.container_exec_result(op_id=started.op_id)
+    label "Read what it said"
+    after finished
+    no retry
+
+ok = validate verdict(res.?exit_code.orValue(-1), res.?stdout.orValue(''), res.?stderr.orValue('')) as 'ok'
+
+output said = res.?stdout.orValue('').trim()
+output verdict = ok

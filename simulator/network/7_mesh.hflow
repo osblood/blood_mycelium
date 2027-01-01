@@ -1,0 +1,5 @@
+# Each edge sends to each other one: 9,900 ways at once.
+flow blood_mycelium_sim_mesh "Each edge to each other one"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='mesh')
+output said = done.said

@@ -1,0 +1,5 @@
+# The small internet: five regions far apart, 35 homes behind NAT, and 120 networks for the nodes.
+flow blood_mycelium_sim_up "Make the small internet"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='up')
+output said = done.said

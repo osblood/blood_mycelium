@@ -680,6 +680,7 @@ body.ev-open { overflow: hidden; }
 <a class="ebook-nav-link" data-page="page-5" href="#page-5" title="Sources">Sources</a>
 <a class="ebook-nav-link" data-page="page-6" href="#page-6" title="Plan">Plan</a>
 <a class="ebook-nav-link" data-page="page-7" href="#page-7" title="Built">Built</a>
+<a class="ebook-nav-link" data-page="page-8" href="#page-8" title="Simulated">Simulated</a>
 
             </nav>
         </aside>
@@ -1257,6 +1258,10 @@ body.ev-open { overflow: hidden; }
 <td>made, not installed anywhere. See <a href="#page-7">What is built</a></td>
 </tr>
 <tr>
+<td>A simulator: 20 supernodes, 100 edges, five regions, NAT</td>
+<td>made: <a href="#page-8">Simulated</a></td>
+</tr>
+<tr>
 <td>6. The list of supernodes from the Blood ledger, with votes</td>
 <td><strong>waits for the ledger</strong>; a file until then</td>
 </tr>
@@ -1327,16 +1332,20 @@ body.ev-open { overflow: hidden; }
 </table></div>
 <h2 id="sec-35">Try it</h2>
 <pre><code class="language-bash"><span class="hl" style="--l:#323232;--d:#c0c5ce">make supernodes             </span><span class="hl" style="--l:#969896;--d:#65737e"># builds both</span>
-<span class="hl" style="--l:#323232;--d:#c0c5ce">make test</span><span class="hl" style="--l:#323232;--d:#c0c5ce">-</span><span class="hl" style="--l:#323232;--d:#c0c5ce">supernodes        </span><span class="hl" style="--l:#969896;--d:#65737e"># needs sudo</span></code></pre>
+<span class="hl" style="--l:#323232;--d:#c0c5ce">make test</span><span class="hl" style="--l:#323232;--d:#c0c5ce">-</span><span class="hl" style="--l:#323232;--d:#c0c5ce">supernodes        </span><span class="hl" style="--l:#969896;--d:#65737e"># needs sudo</span>
+<span class="hl" style="--l:#323232;--d:#c0c5ce">make simulate               </span><span class="hl" style="--l:#969896;--d:#65737e"># 20 supernodes and 100 edges in one container, five minutes</span></code></pre>
 <p>How to use them is in the manual, chapter <em>The network of supernodes</em>. They are Hero services as all others: methods with a schema, called through hero_router, and run by hero_proc.</p>
 <h2 id="sec-36">What an edge does</h2>
 <ol>
 <li>It calls on its own network, and measures how far each supernode is.</li>
 <li>It makes a link with the closest one and with the next. It signs a row: &quot;I am at 2&quot;.</li>
 <li>A packet for somebody on the same network goes straight. Else it goes to the supernode.</li>
-<li>When a supernode is silent for 2.6 seconds, the second one takes over.</li>
+<li>When a supernode is silent for 2.6 seconds, the second one takes over. One that stops on purpose says so, and then nothing is silent.</li>
+<li>When both are gone, it asks all others, and takes the first that answers.</li>
+<li>Is it far from home after that, it asks the closer ones every five seconds, and goes back.</li>
 </ol>
 <h2 id="sec-37">What was tested</h2>
+<p>Twenty supernodes and a hundred edges together, with all that can go wrong: <a href="#page-8">Simulated</a>.</p>
 <p>With the real apps, on one machine:</p>
 <div class="mdbooklet-table-scroll"><table>
 <thead>
@@ -1459,6 +1468,328 @@ body.ev-open { overflow: hidden; }
 </ul>
 
 </section>
+<section class="doc-page" id="page-8" data-title="Simulated: 20 supernodes and 100 edges">
+<h1 id="sec-41">Simulated: 20 supernodes and 100 edges</h1>
+<p><strong>The real services, 14 things that happen to them, and 9,900 ways between edges: all of them work, and nothing stays broken.</strong> Written by <code>make simulate</code> on 1 January 2027.</p>
+<p>Everything runs in one container, without root on the machine: 120 nodes, each in a network of its own, on a small internet with five regions. Flows of hero_reflex start it and go through the steps, over hero_system_sal.</p>
+<pre><code class="language-bash"><span class="hl" style="--l:#323232;--d:#c0c5ce">make simulate        </span><span class="hl" style="--l:#969896;--d:#65737e"># five minutes. It writes this page again</span></code></pre>
+<h2 id="sec-42">The small internet</h2>
+<div class="mdbooklet-table-scroll"><table>
+<thead>
+<tr>
+<th></th>
+<th>One way</th>
+<th>Mbit/s</th>
+<th>Lost</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Between regions: Europe, America, Asia, Brazil, Australia</td>
+<td>45 to 150 ms</td>
+<td>no limit</td>
+<td>0.01%</td>
+</tr>
+<tr>
+<td>To a supernode, 4 in each region</td>
+<td>0.3 ms</td>
+<td>1,000</td>
+<td></td>
+</tr>
+<tr>
+<td>To an edge in the open, 4 in each region</td>
+<td>1 ms</td>
+<td>500</td>
+<td></td>
+</tr>
+<tr>
+<td>To a home, 7 in each region, behind NAT</td>
+<td>5 ms</td>
+<td>250 in, 50 out</td>
+<td>0.02%</td>
+</tr>
+</tbody>
+</table></div>
+<p>In three homes of each region there are four edges, in the others one. All homes have the same addresses inside, as real ones. Measured without our network on it, a way took at most 0.2 ms more or less than it should.</p>
+<h2 id="sec-43">When all goes well</h2>
+<p>Each edge sends to each of the 99 others at the same time.</p>
+<div class="mdbooklet-table-scroll"><table>
+<thead>
+<tr>
+<th></th>
+<th>Ways</th>
+<th>Half of the packets within</th>
+<th>99% within</th>
+<th>Lost</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>in one home</td>
+<td>180</td>
+<td>0.1 ms</td>
+<td>0.8 ms</td>
+<td>0.000%</td>
+</tr>
+<tr>
+<td>in one region</td>
+<td>1,720</td>
+<td>10.7 ms</td>
+<td>11.9 ms</td>
+<td>0.037%</td>
+</tr>
+<tr>
+<td>far apart</td>
+<td>8,000</td>
+<td>93.4 ms</td>
+<td>161.3 ms</td>
+<td>0.044%</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>The way over supernodes takes 1.4 ms more than the shortest way there is</strong>, and at most 1.6 ms more.</li>
+<li>What is lost, 0.042% of 297,000 packets, is what the cables themselves lose. No supernode dropped one, and nothing came twice.</li>
+<li>All edges had two supernodes 1.9 seconds after they got the list. In each home all found each other, and talk without leaving it.</li>
+</ul>
+<h2 id="sec-44">What it costs</h2>
+<div class="mdbooklet-table-scroll"><table>
+<thead>
+<tr>
+<th></th>
+<th>An edge</th>
+<th>A supernode</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Processor when nobody sends, of one core</td>
+<td>0.03%</td>
+<td>0.06%</td>
+</tr>
+<tr>
+<td>Sent when nobody sends</td>
+<td>2.4 kbit/s</td>
+<td>18.2 kbit/s</td>
+</tr>
+<tr>
+<td>Memory of its own</td>
+<td>4 MB</td>
+<td>4 MB</td>
+</tr>
+<tr>
+<td>Work for one packet, few at a time</td>
+<td>24 µs</td>
+<td>12 µs</td>
+</tr>
+</tbody>
+</table></div>
+<p>The work for one packet is high here, as few come at the same time and each wakes the service. With much traffic they go in bundles, and cost less.</p>
+<h2 id="sec-45">When something goes wrong</h2>
+<p>1,000 flows with 20 packets a second each go on all the time. Silent: nothing came for more than 0.3 s.</p>
+<div class="mdbooklet-table-scroll"><table>
+<thead>
+<tr>
+<th>What happens</th>
+<th>Flows that went silent</th>
+<th>Half of them for</th>
+<th>At most</th>
+<th>Packets lost</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a 20th supernode comes, all get the new list</td>
+<td>0</td>
+<td>none</td>
+<td>none</td>
+<td>77</td>
+</tr>
+<tr>
+<td>a supernode is stopped (s3, with 16 edges)</td>
+<td>0</td>
+<td>none</td>
+<td>none</td>
+<td>52</td>
+</tr>
+<tr>
+<td>it comes back</td>
+<td>0</td>
+<td>none</td>
+<td>none</td>
+<td>54</td>
+</tr>
+<tr>
+<td>a supernode is killed (s1, with 13 edges)</td>
+<td>217</td>
+<td>2.0 s</td>
+<td>2.9 s</td>
+<td>9,254</td>
+</tr>
+<tr>
+<td>it comes back</td>
+<td>0</td>
+<td>none</td>
+<td>none</td>
+<td>55</td>
+</tr>
+<tr>
+<td>all four supernodes of asia are killed</td>
+<td>323</td>
+<td>2.8 s</td>
+<td>3.4 s</td>
+<td>17,724</td>
+</tr>
+<tr>
+<td>they come back</td>
+<td>0</td>
+<td>none</td>
+<td>none</td>
+<td>87</td>
+</tr>
+<tr>
+<td>brazil is cut off from the rest for 8 s</td>
+<td>0</td>
+<td>none</td>
+<td>none</td>
+<td>39</td>
+</tr>
+<tr>
+<td>the cables of brazil work again</td>
+<td>292 cut, as they must be</td>
+<td>0.3 s</td>
+<td>0.5 s</td>
+<td>36</td>
+</tr>
+<tr>
+<td>5 homes lose the internet for 5 s</td>
+<td>0</td>
+<td>none</td>
+<td>none</td>
+<td>33</td>
+</tr>
+<tr>
+<td>they have it again</td>
+<td>312 cut, as they must be</td>
+<td>0.2 s</td>
+<td>0.3 s</td>
+<td>35</td>
+</tr>
+<tr>
+<td>the boxes of all 35 homes forget who talks (NAT)</td>
+<td>776</td>
+<td>0.8 s</td>
+<td>1.2 s</td>
+<td>12,758</td>
+</tr>
+<tr>
+<td>half of all supernodes are killed at once</td>
+<td>815</td>
+<td>2.8 s</td>
+<td>3.2 s</td>
+<td>43,909</td>
+</tr>
+<tr>
+<td>they come back</td>
+<td>0</td>
+<td>none</td>
+<td>none</td>
+<td>103</td>
+</tr>
+</tbody>
+</table></div>
+<p>For what comes back, the time is from the moment that the cable works again. Between two of these, the cables lose some 30 to 130 packets by themselves.</p>
+<figure class="mdbooklet-diagram" style="text-align:center;margin:1.2em 0;overflow-x:auto"><svg role="img" aria-label="chart diagram. Source: type = &quot;bar&quot; title = &quot;Longest silence, in seconds (lower is better)&quot; height = 300 x = [&quot;One killed&quot;, &quot;A region dead&quot;, &quot;Cables back&quot;, &quot;Homes back&quot;, &quot;NAT forgets&quot;, &quot;Half dead&quot;] [[series]] name = &quot;seconds&quot; data = [2.94, 3.4, 0.48, 0.33, 1.18, 3.25]" style="max-width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" width="720" height="384" viewBox="0 0 720 384" font-family="Liberation Sans, Helvetica, Arial, sans-serif"><title>chart diagram. Source: type = &quot;bar&quot; title = &quot;Longest silence, in seconds (lower is better)&quot; height = 300 x = [&quot;One killed&quot;, &quot;A region dead&quot;, &quot;Cables back&quot;, &quot;Homes back&quot;, &quot;NAT forgets&quot;, &quot;Half dead&quot;] [[series]] name = &quot;seconds&quot; data = [2.94, 3.4, 0.48, 0.33, 1.18, 3.25]</title><text x="360" y="26" font-size="17" fill="var(--mdbk-d-ink)" font-weight="700" text-anchor="middle">Longest silence, in seconds (lower is better)</text><line x1="40" y1="338" x2="704" y2="338" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="342" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">0</text><line x1="40" y1="265.5" x2="704" y2="265.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="269.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">1</text><line x1="40" y1="193" x2="704" y2="193" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="197" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">2</text><line x1="40" y1="120.5" x2="704" y2="120.5" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="124.5" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">3</text><line x1="40" y1="48" x2="704" y2="48" stroke="var(--mdbk-d-line)" stroke-width="1"/><text x="33" y="52" font-size="11" fill="var(--mdbk-d-muted)" text-anchor="end">4</text><text x="95.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">One killed</text><text x="206" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">A region dead</text><text x="316.7" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Cables back</text><text x="427.3" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Homes back</text><text x="538" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">NAT forgets</text><text x="648.7" y="354" font-size="11" fill="var(--mdbk-d-ink)" text-anchor="middle">Half dead</text><rect x="51.1" y="124.8" width="81.5" height="213.2" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="91.8" y="119.8" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">2.94</text><rect x="161.7" y="91.5" width="81.5" height="246.5" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="202.5" y="86.5" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">3.4</text><rect x="272.4" y="303.2" width="81.5" height="34.8" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="313.1" y="298.2" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">0.48</text><rect x="383.1" y="314.1" width="81.5" height="23.9" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="423.8" y="309.1" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">0.33</text><rect x="493.7" y="252.5" width="81.5" height="85.5" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="534.5" y="247.5" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">1.18</text><rect x="604.4" y="102.4" width="81.5" height="235.6" rx="1.5" fill="var(--mdbk-d-accent-0)" stroke="none"/><text x="645.1" y="97.4" font-size="10.5" fill="var(--mdbk-d-muted)" text-anchor="middle">3.25</text></svg><figcaption class="mdbooklet-diagram-caption visually-hidden" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);border:0">Diagram source (chart): type = &quot;bar&quot; title = &quot;Longest silence, in seconds (lower is better)&quot; height = 300 x = [&quot;One killed&quot;, &quot;A region dead&quot;, &quot;Cables back&quot;, &quot;Homes back&quot;, &quot;NAT forgets&quot;, &quot;Half dead&quot;] [[series]] name = &quot;seconds&quot; data = [2.94, 3.4, 0.48, 0.33, 1.18, 3.25]</figcaption></figure>
+<p>After all of this each edge reached each other one again, all had the address of before, and the ways were as short as at the start.</p>
+<h2 id="sec-46">What the simulator found</h2>
+<p>The first run had the same network and the same faults. Then these were repaired, each with a test:</p>
+<div class="mdbooklet-table-scroll"><table>
+<thead>
+<tr>
+<th></th>
+<th>First</th>
+<th>Now</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A supernode is stopped on purpose</td>
+<td>2.8 s of silence</td>
+<td>none: it tells its edges, and passes packets on for another second</td>
+</tr>
+<tr>
+<td>A whole region dies, with both supernodes of an edge</td>
+<td>5.9 s</td>
+<td>3.4 s: it asks all again, and takes the first that answers</td>
+</tr>
+<tr>
+<td>Half of all supernodes die at once</td>
+<td>8.1 s</td>
+<td>3.2 s</td>
+</tr>
+<tr>
+<td>An edge had to go to a far supernode</td>
+<td>it stayed there for up to a minute</td>
+<td>back within seconds</td>
+</tr>
+<tr>
+<td>A supernode starts, and does not know yet where all are</td>
+<td>it took edges at once</td>
+<td>it first learns that from the others</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="sec-47">Speed of one TCP connection</h2>
+<div class="mdbooklet-table-scroll"><table>
+<thead>
+<tr>
+<th></th>
+<th>Over our network</th>
+<th>Without it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>in one home</td>
+<td>1,091 Mbit/s</td>
+<td>50,438 Mbit/s</td>
+</tr>
+<tr>
+<td>both in the open, one region</td>
+<td>419 Mbit/s</td>
+<td>478 Mbit/s</td>
+</tr>
+<tr>
+<td>both in the open, far apart</td>
+<td>72 Mbit/s</td>
+<td>178 Mbit/s</td>
+</tr>
+<tr>
+<td>from home to home, one region</td>
+<td>37 Mbit/s</td>
+<td>not possible: NAT</td>
+</tr>
+<tr>
+<td>from the open to a home far away</td>
+<td>53 Mbit/s</td>
+<td>not possible: NAT</td>
+</tr>
+<tr>
+<td>50 connections at once, together</td>
+<td>888 Mbit/s</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p>In a home the processor is the limit: one edge has one thread. Far apart, one lost packet decides how fast TCP goes, and each test takes five seconds: those numbers differ much from run to run.</p>
+<h2 id="sec-48">What this does not show</h2>
+<ul>
+<li><strong>The supernodes pass packets on in the program here, not in the kernel.</strong> XDP needs root on the machine. <code>make test-supernodes</code> tests that, with three of them.</li>
+<li>All nodes share one machine and one clock. A million edges were not simulated: see <a href="#page-7">What is built</a> for the tables at that size.</li>
+<li>Delays are steady here. On the real internet they move.</li>
+</ul>
+
+</section>
 
             </div>
         </main>
@@ -1503,6 +1834,14 @@ body.ev-open { overflow: hidden; }
 <a class="toc-link toc-l2" href="#sec-38">The addresses are hidden</a>
 <a class="toc-link toc-l2" href="#sec-39">At full size</a>
 <a class="toc-link toc-l2" href="#sec-40">What is not good yet</a>
+</nav>
+<nav class="page-toc" id="toc-8"><div class="toc-title">On this page</div><a class="toc-link toc-l2" href="#sec-42">The small internet</a>
+<a class="toc-link toc-l2" href="#sec-43">When all goes well</a>
+<a class="toc-link toc-l2" href="#sec-44">What it costs</a>
+<a class="toc-link toc-l2" href="#sec-45">When something goes wrong</a>
+<a class="toc-link toc-l2" href="#sec-46">What the simulator found</a>
+<a class="toc-link toc-l2" href="#sec-47">Speed of one TCP connection</a>
+<a class="toc-link toc-l2" href="#sec-48">What this does not show</a>
 </nav>
 
         </aside>

@@ -1,0 +1,5 @@
+# Supernodes come, stop and die, and a region and homes lose the internet, while 1,000 flows go on.
+flow blood_mycelium_sim_faults "Let things go wrong"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='faults')
+output said = done.said

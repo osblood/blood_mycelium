@@ -1,0 +1,5 @@
+# Takes the container away, and with it all its networks. The image stays.
+flow blood_mycelium_sim_down "Take the container away"
+input box: string
+gone = hero_system_sal.container.container_remove(req={id=box, force=true, volumes=true})
+output removed = gone

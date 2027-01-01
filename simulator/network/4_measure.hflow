@@ -1,0 +1,5 @@
+# Is it as it should be? Without our network on it.
+flow blood_mycelium_sim_measure "Measure the small internet itself"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='measure')
+output said = done.said

@@ -1,0 +1,5 @@
+# What the network needs when nobody sends anything.
+flow blood_mycelium_sim_quiet "Measure it when it is quiet"
+input box: string
+done = blood_mycelium_sim_step(box=box, step='quiet')
+output said = done.said

@@ -11,6 +11,7 @@ It is a small node for the network of Mycelium, written in Blood: it speaks the 
 | `services/blood_mycelium` | what other programs can call |
 | `integration_test/pair.sh` | nodes of root and of a user on one machine, tested for real |
 | `edge`, `supernode` | **the new network**, two services, not installed yet: `hmycelium_edge` and `hmycelium_supernode`. It does not work together with Mycelium. See [how to use it](docs/blood_mycelium_manual/13_supernodes.md) and [what is built](docs/blood_mycelium_research/08_built.md) |
+| `simulator` | 20 supernodes and 100 edges in one container, driven by hflow: [what it found](docs/blood_mycelium_research/09_simulated.md) |
 | `performance_test/run.py` | how fast two nodes are, beside the Rust program: near, with three cores each, and far apart |
 
 ```bash
@@ -21,6 +22,7 @@ hmycelium set interface myc0   # a network interface for all programs (root, or 
 make test                     # unit tests
 make release test-pair        # root and you, with interfaces; needs sudo
 make test-supernodes          # the new network, on this machine; needs sudo
+make simulate                 # 20 supernodes and 100 edges on a small internet, in one container; five minutes
 make performance              # how fast it is, beside the Rust program; needs Podman
 ```
 
