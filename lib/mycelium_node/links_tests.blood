@@ -18,10 +18,10 @@ test "nets as they are written" {
 }
 
 priv fn plan_of(port: u16, peers: Vec<str>, tun: str) -> Settings { Settings { port, peers: peers.clone(), discovery: false, tun: if tun == "" { .None } else { .Some(Tun { name: tun.clone() }) } } }
-priv fn dies(mut a: State) needs { Wires } { turn_off(mut a, 9 * SEC); assert a.poll == -1 && a.c.p.tun == -1 && a.targets.len() == 0 }
+priv fn dies(mut a: State) needs { Wires, edge_seal.Crypto, node_program.Udp } { turn_off(mut a, 9 * SEC); assert a.poll == -1 && a.c.p.tun == -1 && a.targets.len() == 0 }
 
 test "a change of peers or topics leaves the sockets and the interface as they are" {
-    provide { Wires } {
+    provide { Wires, edge_seal.Crypto, node_program.Udp } {
         let sip = std.crypto.SipKey.from_bytes([3u8; 16])
         let a = new_state(seeds(31), public_of(seeds(31)) ?? [], [1, 2, 3, 4, 5, 6, 7, 8], sip, SEC)
         turn_on(mut a, plan_of(0, [], ""), SEC)
@@ -60,7 +60,7 @@ test "a change of peers or topics leaves the sockets and the interface as they a
 }
 
 /// Lets two nodes do what comes and what is due, for so many rounds of a few milliseconds, or until `b` has a letter on "t".
-priv fn run_two(mut a: State, mut b: State, mut now: i64, rounds: u64) -> Option<Arrived> needs { Wires } {
+priv fn run_two(mut a: State, mut b: State, mut now: i64, rounds: u64) -> Option<Arrived> needs { Wires, edge_seal.Crypto, node_program.Udp } {
     let room: Vec<u8> = Vec.filled(512, 0u8)
     for _ in 0..rounds {
         let n = Wires.wait(a.poll, mut room, 2)
@@ -74,7 +74,7 @@ priv fn run_two(mut a: State, mut b: State, mut now: i64, rounds: u64) -> Option
 }
 
 test "a link over QUIC: up, messages small and large, and gone" {
-    provide { Wires } {
+    provide { Wires, edge_seal.Crypto, node_program.Udp } {
         let sip = std.crypto.SipKey.from_bytes([3u8; 16])
         let now: i64 = SEC
         let a = new_state(seeds(41), public_of(seeds(41)) ?? [], [1, 2, 3, 4, 5, 6, 7, 8], sip, now)
@@ -111,7 +111,7 @@ test "a link over QUIC: up, messages small and large, and gone" {
 }
 
 /// How many links over QUIC came up in what came, and how many ended.
-priv fn count_ups(q: i64) -> (u64, u64) needs { Wires } {
+priv fn count_ups(q: i64) -> (u64, u64) needs { Wires, edge_seal.Crypto, node_program.Udp } {
     let room: Vec<u8> = Vec.filled(65536, 0u8)
     let (up, gone): (u64, u64) = (0, 0)
     loop {
@@ -126,7 +126,7 @@ priv fn count_ups(q: i64) -> (u64, u64) needs { Wires } {
 }
 
 test "many links over QUIC at once: the later ones show first where they are, and all come up" {
-    provide { Wires } {
+    provide { Wires, edge_seal.Crypto, node_program.Udp } {
         let (a, b) = (Wires.quic_open(0, seeds(51), std.bytes.of_str("a")), Wires.quic_open(0, seeds(52), std.bytes.of_str("b")))
         assert a > 0 && b > 0
         let home = put_address(Address { lo: 0xffff7f000001 })

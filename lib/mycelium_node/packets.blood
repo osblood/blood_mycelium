@@ -7,6 +7,8 @@ priv const VERSION: u8 = 1
 priv const IP: u8 = 0
 priv const LETTER: u8 = 1
 priv const COMPLAINT: u8 = 2
+/// Sent once: the length of a topic, the topic, and what it is about. Nodes of before count it, and pass over it.
+priv const DASH: u8 = 3
 priv const FOUR: u64 = 4
 
 priv const HOPS: u8 = 64
@@ -76,6 +78,13 @@ priv fn send_packet(mut m: Mesh, mut c: Letters, to: Label, head: [u8], body: [u
 /// A packet of a message.
 priv fn put(mut m: Mesh, mut c: Letters, dst: Address, head: [u8], body: [u8], now: i64) needs { Wires } { let src = m.me; let _ = send_packet(mut m, mut c, Label { src, dst }, head, body, now) }
 
+/// A packet on the fast path.
+pub fn put_dash(mut m: Mesh, mut c: Letters, dst: Address, topic: [u8], payload: [u8], now: i64) needs { Wires } {
+    let head: Vec<u8> = [VERSION, DASH, 0u8, 0u8, topic.len.to_u8()]
+    for x in topic { head.push(x) }
+    put(mut m, mut c, dst, head, payload, now)
+}
+
 /// What waited for a way goes, once there is one. Whoever sent what waited for nothing is told.
 pub fn let_go(mut m: Mesh, mut c: Letters, now: i64) needs { Wires } {
     while !m.open.is_empty() {
@@ -110,6 +119,7 @@ pub fn on_data(mut m: Mesh, mut c: Letters, src: Address, dst: Address, hops: u8
         match if room[0] == VERSION { room[1] } else { 255u8 } {
             LETTER => on_letter(mut m, mut c, src, room[0..end], now),
             IP => if c.p.tun >= 0 && is_from(room[FOUR..end], src, dst) { room[FOUR + 7] = hops; to_machine(mut c, room[FOUR..end]) } else { c.count.other += 1 },
+            DASH => on_dash(m, mut c, src, room[FOUR..end], now),
             COMPLAINT => on_complaint(m, mut c, src, dst, room[FOUR..end]),
             _ => c.count.other += 1,
         }

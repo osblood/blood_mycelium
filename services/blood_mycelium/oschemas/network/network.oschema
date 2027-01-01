@@ -4,11 +4,12 @@
 Settings = {
   on:        bool   # false = no links, no interface
   port:      u16    # port for links, for TCP and for QUIC (UDP); 0 = the node takes one
-  peers:     [str]  # nodes to link to, such as tcp://1.2.3.4:9651 or quic://1.2.3.4:9651; one of them is enough to reach all
+  peers:     [str]  # nodes to link to, such as tcp://1.2.3.4:9651, quic://1.2.3.4:9651 or edge://600:1::2; one of them is enough to reach all
   discovery: bool   # finds nodes on the own network by itself
   interface: str    # name of the TUN interface; "" = none: then there are only messages
   net:       str    # which addresses go over the interface, such as 400::/7; "" = only the own /64
   topics:    [str]  # topics of messages that are always open; others are open while somebody reads them
+  supernodes?: bool # links over our supernodes too, for where nothing else gets through; ?=true
 }
 
 # Who this node is, and whether all goes well
@@ -18,6 +19,8 @@ Status = {
   address?:          str   # its IPv6 address in 400::/7; ?=off
   home?:             str   # its own /64: all of it leads to this machine; ?=off
   port?:             u16   # where others can link to it; ?=nowhere
+  edge?:             str   # its address in 600::/7, where others reach it over the supernodes; ?=no supernode has it
+  supernode?:        u32   # number of the supernode that has it; ?=none
   peers:             u32   # links that are up
   nodes:             u32   # other nodes that it knows a way to
   trouble:           str   # "" = all goes well

@@ -6,6 +6,12 @@ priv fn is_refused(s: network.Settings) -> bool { (try plan(s)).is_err() }
 test "settings become those of the node, or are refused with a reason" {
     let s = first_settings()
     assert plan(s)? is .Some(p) && p.tun is .None && !p.fixed && p.topics == [PING] && p.peers.len() == mycelium_node.FIRST_PEERS.len
+    // Over the supernodes too, also with settings from before they were there.
+    assert plan(s)? is .Some(p) && !p.supernodes.is_empty()
+    let off = s.clone()
+    off.supernodes = .Some(false)
+    off.peers = ["edge://7aa:1::2"]
+    assert plan(off)? is .Some(p) && p.supernodes.is_empty()
     s.interface = "myc0"
     s.port = 9700
     assert plan(s)? is .Some(p) && p.fixed && p.tun is .Some(t) && t.name == "myc0" && t.net is .Some(n) && n.text() == "400::/7"

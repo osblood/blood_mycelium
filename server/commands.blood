@@ -28,6 +28,7 @@ priv fn say_status(s: network.Status) -> u8 needs { std.sys.Stdio } {
     if !s.on { command_line.say("off"); if !s.trouble.is_empty() { command_line.say(s.trouble) }; return if s.trouble.is_empty() { 0 } else { 1 } }
     let rows: Vec<Vec<str>> = [["key", s.key.clone() ?? ""], ["address", s.address.clone() ?? ""], ["own net", s.home.clone() ?? ""], ["port", if s.port is .Some(p) { "$p" } else { "none" }], ["links", "${s.peers}"], ["nodes", "${s.nodes}"]]
     if !s.interface.is_empty() { rows.push(["interface", "${s.interface} ${if s.interface_up { "is up" } else { "is not up" }}"]) }
+    if s.edge is .Some(e) { rows.push(["supernode", "${s.supernode ?? 0}, there it is edge://$e"]) }
     show(rows)
     for t in [s.trouble.clone(), s.interface_trouble.clone()] { if !t.is_empty() { command_line.say(t) } }
     if s.trouble.is_empty() && s.interface_up == !s.interface.is_empty() { 0 } else { 1 }
@@ -60,7 +61,7 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { network.NetworkApi, std.sys.St
         },
         "settings" if n == 1 => {
             let s = network.NetworkApi.settings_get()?
-            show([["on", "${s.on}"], ["port", "${s.port}"], ["discovery", "${s.discovery}"], ["interface", or_none(s.interface)], ["net", or_none(s.net)], ["topics", or_none(std.text.join(s.topics, ","))]])
+            show([["on", "${s.on}"], ["port", "${s.port}"], ["discovery", "${s.discovery}"], ["interface", or_none(s.interface)], ["net", or_none(s.net)], ["topics", or_none(std.text.join(s.topics, ","))], ["supernodes", "${s.supernodes ?? true}"]])
             for p in s.peers { command_line.say("peer  $p") }
         },
         "set" if n == 3 => {
@@ -70,6 +71,7 @@ priv fn own(args: Vec<str>) -> Option<u8> needs { network.NetworkApi, std.sys.St
                 "on" => s.on = yes(v)?,
                 "port" => { let p = count(v)?; if p > 65535 { fail wrong("port: at most 65535") }; s.port = p.to_u16() },
                 "discovery" => s.discovery = yes(v)?,
+                "supernodes" => s.supernodes = .Some(yes(v)?),
                 "interface" => s.interface = v,
                 "net" => s.net = v,
                 "topics" => s.topics = if v.is_empty() { [] } else { v.split(",") },

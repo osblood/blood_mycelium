@@ -25,6 +25,8 @@ priv fn status() -> Status needs { mycelium_node.Node, hmycelium.Desk } {
     out.home = .Some(me.home.text())
     let port = mycelium_node.Node.port()
     if port != 0 { out.port = .Some(port) }
+    let e = mycelium_node.Node.edge()
+    if e.supernode is .Some(n) { out.edge = .Some(e.address.clone()); out.supernode = .Some(n) }
     for p in mycelium_node.Node.peers() { if p.health == .Up { out.peers += 1 } }
     for r in mycelium_node.Node.ways().all { if r.chosen { out.nodes += 1 } }
     out.trouble = if port == 0 { "nobody can link to this node: its port is taken" } else if out.peers == 0 { "no link is up yet" } else { "" }

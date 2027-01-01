@@ -1,4 +1,4 @@
-namespace hmycelium_edge
+namespace node_program
 
 test "UDP first, TCP when nobody answers, and back when UDP works again" {
     let w = Way {}

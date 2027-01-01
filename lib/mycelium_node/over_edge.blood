@@ -1,0 +1,261 @@
+/// Links over supernodes: this node is also an edge of the new network, and another node that is one too is a neighbour,
+/// wherever it is. So keys, messages and ways stay what they are, and a peer is written as `edge://600:...`.
+///
+/// Two nodes that talk tell each other their address there by themselves, and have such a link from then on. When it is
+/// gone, the ways of before are still there.
+namespace mycelium_node
+
+/// The numbers of these links begin here, and end where those over QUIC begin.
+priv const EDGE_LINKS: u64 = 576460752303423488
+/// The topic on which nodes tell their address in the new network. Nodes that do not know it pass over it.
+pub const EDGE_TOPIC: str = "hmycelium.edge"
+/// What is carried says that it is no protocol that others know; its first byte is one of these.
+priv const INSIDE: u8 = 253
+priv const FRAMES: u8 = 1
+priv const KNOCK: u8 = 2
+priv const KNOCKED: u8 = 3
+priv const BYE: u8 = 4
+priv const INSIDE_HEAD: u64 = 41
+/// In milliseconds, as an edge counts.
+priv const EDGE_TICK: i64 = 100
+/// Somebody is told our address again after this.
+priv const TELL_AGAIN: i64 = 600 * SEC
+priv const TOLD_MOST_NODES: u64 = 10000
+
+/// A link over the supernodes: whose, and the number that the other one gave it. Another number is another start.
+@derive(std.Copy) priv struct Bond { priv peer: u64, priv theirs: u64 = 0 }
+
+pub struct EdgeSide {
+    pub e: supernode_net.Edge, pub fd: i32, priv room: Vec<u8>, priv ticked: i64 = 0, priv way: node_program.Way, priv bridge: i64 = 0, priv other: bool = true,
+    priv bonds: std.SecureMap<edge_seal.Address, Bond>, priv run: u64, priv last: u64 = EDGE_LINKS, priv told: std.SecureMap<Key, i64>,
+}
+
+/// How this node is in the new network, for people and programs that ask.
+pub struct EdgeView {
+    pub on: bool = false, pub address: str = "", pub supernode: Option<u32> = .None, pub us: u64 = 0, pub ready: u64 = 0, pub tcp: bool = false, pub links: u64 = 0,
+    /// Packets to other edges, and how many of them went straight and not over a supernode.
+    pub sent: u64 = 0, pub received: u64 = 0, pub straight: u64 = 0, pub trouble: str = "",
+}
+
+pub fn is_over_edge(peer: u64) -> bool { peer >= EDGE_LINKS && peer < QUIC_LINKS }
+/// `edge://600:1:2::3`: whom that is.
+pub fn edge_in(text: str) -> Option<edge_seal.Address> {
+    if !text.starts_with("edge://") { return .None }
+    let .Some(a) = (try std.sys.Ipv6Addr.parse(text["edge://".len()..text.len()])).ok() else { return .None }
+    let e = edge_seal.Address { hi: a.hi, lo: a.lo }
+    if e.is_ours() { .Some(e) } else { .None }
+}
+pub fn edge_name(a: edge_seal.Address) -> str { "edge://${a.text()}" }
+/// The address in the new network that belongs to a secret key.
+pub fn edge_address_of(seed: [u8]) -> Option<edge_seal.Address> needs { edge_seal.Crypto } { if edge_seal.identity_of(seed) is .Some(me) { .Some(me.public.address) } else { .None } }
+/// Our own supernodes, which every program knows.
+pub fn our_supernodes() -> Vec<supernode_net.Known> { node_program.built_in() }
+
+priv fn same_supernodes(a: Vec<supernode_net.Known>, b: Vec<supernode_net.Known>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i].number != b[i].number || a[i].public.address != b[i].public.address || a[i].at != b[i].at { return false } }
+    true
+}
+
+// On and off.
+
+/// Becomes an edge, when there are supernodes. What is wrong stands in `edge_trouble`, and it is tried again each second.
+priv fn open_edge(mut a: State) needs { Wires, edge_seal.Crypto, node_program.Udp } {
+    if !a.edge.is_empty() { return () }
+    if a.settings.supernodes.is_empty() { a.edge_trouble = ""; return () }
+    let .Some(me) = edge_seal.identity_of(a.c.p.seed) else { a.edge_trouble = "its key is no key of an edge"; return () }
+    let fd = node_program.Udp.open(0)
+    if fd < 0 { a.edge_trouble = "no port for the supernodes: error ${-fd}"; return () }
+    a.edge_trouble = ""
+    let e = supernode_net.edge_of(me, a.m.key)
+    // Who is on the own network is found by the node itself.
+    e.discovery = false
+    e.port = node_program.Udp.port(fd).to_u16()
+    let now = node_program.Udp.us() / 1000
+    let _ = Wires.watch(a.poll, fd, EDGE, 0)
+    a.edge.push(EdgeSide {
+        e: move e, fd, room: Vec.filled(node_program.ROOM, 0u8), way: node_program.way_from(a.settings.tcp, now), bonds: std.SecureMap.with_key(a.m.key),
+        told: std.SecureMap.with_key(a.m.key), run: std.bytes.load_u64_be(edge_seal.random(8) ?? [0u8, 0, 0, 0, 0, 0, 0, 1], 0),
+    })
+}
+priv fn close_edge(mut a: State) needs { Wires, edge_seal.Crypto, node_program.Udp } {
+    if !a.edge.is_empty() {
+        for who in a.edge[0].bonds.keys() { a.edge[0].carry(who, BYE, []) }
+        a.edge[0].e.close()
+        a.edge[0].send_out()
+        node_program.Udp.tcp_close(a.edge[0].bridge)
+        Wires.shut(a.edge[0].fd)
+        a.edge.clear()
+    }
+    a.edge_trouble = ""
+}
+
+// Going out.
+
+/// One packet for another edge. The edge seals it, and puts it at its supernode.
+priv fn EdgeSide.carry(mut s: EdgeSide, to: edge_seal.Address, kind: u8, body: [u8]) needs { edge_seal.Crypto } {
+    let b = std.bytes.Bytes.with_capacity(INSIDE_HEAD + body.len)
+    b.push_u32_be(0x60000000)
+    b.push_u16_be((body.len + 1).to_u16())
+    b.push_byte(INSIDE)
+    b.push_byte(64)
+    s.e.address().put(mut b)
+    to.put(mut b)
+    b.push_byte(kind)
+    b.push_bytes(body)
+    let _ = s.e.send(b.view_of())
+}
+priv fn number(n: u64) -> Vec<u8> { let b = std.bytes.Bytes.with_capacity(8); b.push_u64_be(n); std.bytes.Bytes.into_vec(move b) }
+
+/// The frames that wait for links over supernodes. Each goes by itself: one that gets lost takes no other along.
+priv fn flush_edge(mut a: State) needs { edge_seal.Crypto, node_program.Udp } {
+    if a.edge.is_empty() { return () }
+    a.edge[0].look_at_clock()
+    for who in a.edge[0].bonds.keys() {
+        let .Some(bond) = a.edge[0].bonds.get_cloned(who) else { continue }
+        let out: Vec<u8> = []
+        let _ = a.m.links.modify(bond.peer) { mut l => if !l.out.is_empty() { l.sent += l.out.len() - l.gone; out = l.out.view_of()[l.gone..l.out.len()].to_vec(); l.out.clear(); l.gone = 0 } }
+        let at: u64 = 0
+        while at < out.len() {
+            let (size, _) = frame_size(out, at)
+            a.edge[0].carry(who, FRAMES, out[at..at + size])
+            at += size
+        }
+    }
+    a.edge[0].send_out()
+}
+priv fn EdgeSide.send_out(mut s: EdgeSide) needs { node_program.Udp } { node_program.send_all(s.fd, std.mem.take(mut s.e.out)) }
+priv fn EdgeSide.look_at_clock(mut s: EdgeSide) needs { node_program.Udp } { s.e.us = node_program.Udp.us(); s.e.now = s.e.us / 1000; s.e.wall = node_program.Udp.wall() }
+
+priv fn next_bond(mut a: State) -> u64 { a.edge[0].last += 1; a.edge[0].last }
+/// Asks another edge for a link. It is there once that one answers.
+priv fn knock(mut a: State, to: edge_seal.Address) -> Option<u64> needs { edge_seal.Crypto } {
+    // Without a supernode nobody hears it.
+    if a.edge.is_empty() || !a.edge[0].e.is_attached() || to == a.edge[0].e.address() { return .None }
+    let run = number(a.edge[0].run)
+    a.edge[0].carry(to, KNOCK, run)
+    .Some(next_bond(mut a))
+}
+
+/// The link is not wanted any more.
+priv fn end_bond(mut a: State, peer: u64) needs { edge_seal.Crypto } {
+    if a.edge.is_empty() { return () }
+    for who in a.edge[0].bonds.keys() { if a.edge[0].bonds.get_cloned(who) is .Some(b) { if b.peer == peer { a.edge[0].carry(who, BYE, []); let _ = a.edge[0].bonds.remove(who) } } }
+}
+
+// Coming in.
+
+/// The edge itself: what came over its socket, its supernodes, and how they are reached.
+priv fn EdgeSide.turn(mut s: EdgeSide, known: Vec<supernode_net.Known>, use: node_program.TcpUse) needs { edge_seal.Crypto, node_program.Udp } {
+    s.look_at_clock()
+    for _ in 0..16 {
+        let all = node_program.take(s.fd, mut s.room)
+        if all.is_empty() { break }
+        for (from, m) in all { s.e.hear(from, m) }
+    }
+    if s.e.now - s.ticked >= EDGE_TICK {
+        s.ticked = s.e.now
+        if s.other {
+            node_program.Udp.tcp_close(s.bridge)
+            s.bridge = 0
+            if s.way.tcp { let (h, over) = node_program.over_tcp(known, s.e.port); s.bridge = h; s.e.set_known(over) } else { s.e.set_known(known) }
+            s.e.answered_there = false
+        }
+        s.e.tick()
+        s.other = s.way.next(use, s.e.is_attached(), s.e.answered_there, s.e.now)
+        if !s.other && use == .Auto && s.way.looks(s.e.now) { s.e.try_there([k.at for k in known.slice(0, std.num.min(known.len(), 64))]) }
+    }
+    s.send_out()
+}
+
+/// What came from the supernodes, and what time brings.
+priv fn read_edge(mut a: State, now: i64) needs { Wires, edge_seal.Crypto, node_program.Udp } {
+    if a.edge.is_empty() { return () }
+    a.edge[0].turn(a.settings.supernodes, a.settings.tcp)
+    let up = std.mem.take(mut a.edge[0].e.up)
+    for p in up { if p.len() >= INSIDE_HEAD && p[6] == INSIDE { inside(mut a, edge_seal.address_at(p, 8), p[40], p[INSIDE_HEAD..p.len()], now) } }
+    hear_introductions(mut a, now)
+}
+
+priv fn bond_of(a: State, who: edge_seal.Address) -> Option<Bond> { if a.edge.is_empty() { .None } else { a.edge[0].bonds.get_cloned(who) } }
+
+/// One packet of another edge. That it is from that one is proven.
+priv fn inside(mut a: State, who: edge_seal.Address, kind: u8, body: [u8], now: i64) needs { Wires, edge_seal.Crypto, node_program.Udp } {
+    match kind {
+        FRAMES => {
+            let .Some(b) = bond_of(a, who) else {
+                // It thinks that there is a link: we started again. So it has to make another one.
+                a.edge[0].carry(who, BYE, [])
+                return ()
+            }
+            let _ = a.m.links.modify(b.peer) { mut l => l.got += body.len }
+            let _ = read_all(mut a, b.peer, body, now)
+        }
+        KNOCK | KNOCKED => {
+            if body.len != 8 { return () }
+            let theirs = std.bytes.load_u64_be(body, 0)
+            let have = bond_of(a, who)
+            // Another start of the other one: what it knew of this link is gone.
+            if have is .Some(b) { if b.theirs != theirs { drop_link(mut a, b.peer, now); have = .None } }
+            if have is .None && !bond(mut a, who, theirs, now) { return () }
+            if kind == KNOCK { let run = number(a.edge[0].run); a.edge[0].carry(who, KNOCKED, run) }
+        }
+        BYE => if bond_of(a, who) is .Some(b) {
+            let _ = a.edge[0].bonds.remove(who)
+            drop_link(mut a, b.peer, now)
+        },
+        _ => (),
+    }
+}
+/// A link that works: one that we asked for, or one of somebody who knocked.
+priv fn bond(mut a: State, who: edge_seal.Address, theirs: u64, now: i64) -> bool {
+    let name = edge_name(who)
+    let hit: Option<(u64, Kind)> = .None
+    let fresh = next_bond(mut a)
+    let _ = a.targets.modify(name) { mut t => if t.peer == 0 { t.peer = fresh }; is_there(mut t, now); hit = .Some((t.peer, t.kind)) }
+    if hit is .None {
+        if inbound_links(a) >= MOST_INBOUND { return false }
+        hit = .Some((fresh, .Inbound))
+    }
+    let .Some((peer, kind)) = hit else { return false }
+    let _ = a.edge[0].bonds.insert(who, Bond { peer, theirs })
+    link_up(mut a.m, peer, Link { name, kind, still: 5 }, now)
+    true
+}
+
+// How two nodes find each other there.
+
+/// Tells a node our address in the new network, when it may not know it yet.
+priv fn introduce(mut a: State, who: Address, wall: i64, now: i64) needs { Wires } {
+    let .Some(k) = owner_of(a.m, who) else { return () }
+    if a.edge.is_empty() || !a.edge[0].e.is_attached() { return () }
+    if a.edge[0].told.get_cloned(k) is .Some(at) { if now - at < TELL_AGAIN { return () } }
+    if a.edge[0].told.len() >= TOLD_MOST_NODES { a.edge[0].told.clear() }
+    let _ = a.edge[0].told.insert(k, now)
+    let b = std.bytes.Bytes.with_capacity(16)
+    a.edge[0].e.address().put(mut b)
+    let address = std.bytes.Bytes.into_vec(move b)
+    let raw: Vec<u8> = Vec.filled(8, 0u8)
+    if Wires.random(mut raw) != 0 { return () }
+    send_letter(mut a.m, mut a.c, LetterKey { id: std.bytes.load_u64_be(raw, 0), who }, std.bytes.of_str(EDGE_TOPIC), address, 10 * SEC, false, wall, now)
+}
+/// Others told theirs. Who it is from is proven by the seal of the message, and the link proves the rest.
+priv fn hear_introductions(mut a: State, now: i64) needs { Wires } {
+    for _ in 0..16 {
+        let .Some(l) = take_letter(mut a.m, mut a.c, EDGE_TOPIC, false, now) else { return () }
+        if l.payload.len() != 16 { continue }
+        let who = edge_seal.address_at(l.payload, 0)
+        if a.edge.is_empty() || a.edge[0].e.address() == who || !who.is_ours() || a.targets.len() >= MOST_INBOUND { continue }
+        let name = edge_name(who)
+        if !a.targets.contains(name) && bond_of(a, who) is .None { let _ = a.targets.insert(name, Target { host: who.text(), port: 0, kind: .Discovered, key: .Some(l.from), edge: .Some(who), found: now, next: now }) }
+        introduce(mut a, l.ip, a.c.count.wall, now)
+    }
+}
+
+pub fn edge_view(a: State) -> EdgeView {
+    if a.edge.is_empty() { return EdgeView { trouble: a.edge_trouble.clone() } }
+    let s = a.edge[0]
+    let v = EdgeView { on: true, address: s.e.address().text(), ready: s.e.links.len(), tcp: s.bridge > 0, links: s.bonds.len(), sent: s.e.counts.sent, received: s.e.counts.received, straight: s.e.counts.sent_direct }
+    if s.e.is_attached() { v.supernode = .Some(s.e.links[0].number); v.us = std.num.max(s.e.links[0].us, 0).to_u64() } else { v.trouble = if s.e.clock_is_wrong() { "the clock of this machine is wrong: no supernode takes it" } else { "no supernode has it yet" } }
+    v
+}

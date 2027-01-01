@@ -53,7 +53,7 @@ priv layer App(methods: Vec<rpcbin.Method>, owner: Vec<u8>): rpcbin.Handler need
 /// One for the links, one for names, and two that answer pings: a large one does not hold the others up.
 priv const TASKS: u64 = 4
 /// What task `i` of the node does, until it is cancelled.
-priv fn play(i: u64) needs { mycelium_node.Node, mycelium_node.Wires, std.sys.Dns, std.sys.Clock, std.tasks.Tasks } {
+priv fn play(i: u64) needs { mycelium_node.Node, mycelium_node.Wires, edge_seal.Crypto, node_program.Udp, std.sys.Dns, std.sys.Clock, std.tasks.Tasks } {
     match i {
         0 => mycelium_node.run_links(),
         1 => while (try std.tasks.sleep(std.time.millis(1000))) is .Ok(_) { mycelium_node.look_up_names() },
@@ -75,7 +75,7 @@ priv fn listen(server: rpcbin.Server, owner: Vec<u8>, watch: std.sys.SignalWatch
 
 /// The node with its tasks, and the server.
 priv fn run(server: rpcbin.Server, owner: Vec<u8>, watch: std.sys.SignalWatcher) -> u8
-    needs { std.os.Libc, mycelium_node.Node, mycelium_node.Wires, Desk, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, mycelium_node.Node, mycelium_node.Wires, edge_seal.Crypto, node_program.Udp, Desk, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -87,7 +87,7 @@ priv fn run(server: rpcbin.Server, owner: Vec<u8>, watch: std.sys.SignalWatcher)
 }
 
 priv fn attend(server: rpcbin.Server, folder: str) -> u8
-    needs { std.os.Libc, mycelium_node.Wires, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, mycelium_node.Wires, edge_seal.Crypto, node_program.Udp, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { rpcbin.Fault, std.sys.IoError }
 {
     // Before the first task: a thread that is there already would not hold the signal back.
@@ -104,7 +104,7 @@ priv fn attend(server: rpcbin.Server, folder: str) -> u8
 
 /// Switches the node on, and off at the end.
 priv fn live(server: rpcbin.Server, folder: str, first: network.Settings, key: Vec<u8>, state: view std.sync.Mutex<mycelium_node.State>, now: view std.sync.Mutex<network.Settings>, watch: std.sys.SignalWatcher) -> u8
-    needs { std.os.Libc, mycelium_node.Wires, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, mycelium_node.Wires, edge_seal.Crypto, node_program.Udp, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { rpcbin.Fault }
 {
     provide { mycelium_node.Node.Live(state, mycelium_node.new_bells()) } {
@@ -122,7 +122,7 @@ priv fn live(server: rpcbin.Server, folder: str, first: network.Settings, key: V
 
 /// `--server`: the node, until it is told to stop.
 priv fn serve(about: command_line.About) -> u8
-    needs { std.os.Libc, mycelium_node.Wires, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks }
+    needs { std.os.Libc, mycelium_node.Wires, edge_seal.Crypto, node_program.Udp, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks }
 {
     let name = about.name.clone()
     let folder = folder_of(name)
@@ -140,8 +140,8 @@ pub fn main() -> u8 {
         let about = about(provide { Inside } { carried() })
         // First the standard commands: none of them makes a file.
         if command_line.standard(about, args) is .Some(code) { return code }
-        if args == ["--server"] { provide { Allocator } { keep_little() }; return provide { std.sys.Signals.Live, mycelium_node.Wires } { serve(about) } }
-        if !args.is_empty() && args[0] == "interface" { return provide { mycelium_node.Wires } { interface(about.name, args) } }
+        if args == ["--server"] { provide { Allocator } { keep_little() }; return provide { std.sys.Signals.Live, mycelium_node.Wires, edge_seal.Crypto, node_program.Udp } { serve(about) } }
+        if !args.is_empty() && args[0] == "interface" { return provide { mycelium_node.Wires, edge_seal.Crypto, node_program.Udp } { interface(about.name, args) } }
         call(about.name, args)
     }
 }

@@ -1,0 +1,119 @@
+/// Tests of over_edge.blood: two nodes and a supernode in one program, over real sockets of this machine.
+namespace mycelium_node
+
+priv fn known_here(fd: i32, me: edge_seal.Identity) -> Vec<supernode_net.Known> needs { node_program.Udp } { [supernode_net.Known { number: 7, public: me.public.clone(), at: fast_relay.Endpoint { lo: 0xffff7f000001, port: node_program.Udp.port(fd).to_u16() } }] }
+
+/// The supernode does what comes, as its program does.
+priv fn serve_one(mut x: supernode_net.Super, fd: i32, mut room: Vec<u8>) needs { edge_seal.Crypto, node_program.Udp } {
+    x.now = node_program.Udp.us() / 1000
+    x.wall = node_program.Udp.wall()
+    for (from, m) in node_program.take(fd, mut room) { x.hear(from, m.clone()) }
+    x.tick()
+    node_program.send_all(fd, std.mem.take(mut x.out))
+}
+priv fn edge_plan(peers: Vec<str>, known: Vec<supernode_net.Known>) -> Settings { Settings { peers: peers.clone(), supernodes: known.clone(), tcp: .Never, quic: .None, topics: ["t"] } }
+priv fn micros_here() -> i64 needs { node_program.Udp } { node_program.Udp.us() }
+priv fn do_all(mut a: State, mut room: Vec<u8>) needs { Wires, edge_seal.Crypto, node_program.Udp } {
+    let n = Wires.wait(a.poll, mut room, 1)
+    let _ = turn(mut a, [std.bytes.load_u64_le(room, i * 8) for i in 0..std.num.max(n, 0).to_u64()], 0, micros_here())
+}
+
+test "edge names" {
+    assert edge_in("edge://600:1::2") is .Some(a) && edge_name(a) == "edge://600:1::2"
+    for bad in ["edge://400:1::2", "edge://1.2.3.4", "tcp://1.2.3.4:5", "edge://", "edge://x"] { assert edge_in(bad) is .None }
+}
+
+test "two nodes over a supernode: messages, the fast path, a new start, and back to what was before" {
+    provide { Wires, edge_seal.Crypto, node_program.Udp } {
+        let (fd, sip) = (node_program.Udp.open(0), std.crypto.SipKey.from_bytes([5u8; 16]))
+        let .Some(boss) = edge_seal.identity_of(seeds(71)) else { assert false; return }
+        let x = supernode_net.super_of(boss, 7, sip, node_program.Udp.wall(), micros_here() / 1000)
+        let known = known_here(fd, boss)
+        x.set_known(known)
+        let (big, room): (Vec<u8>, Vec<u8>) = (Vec.filled(node_program.ROOM, 0u8), Vec.filled(512, 0u8))
+        let .Some(there) = edge_address_of(seeds(73)) else { assert false; return }
+        let a = new_state(seeds(72), public_of(seeds(72)) ?? [], [1, 2, 3, 4, 5, 6, 7, 8], sip, micros_here())
+        let b = new_state(seeds(73), public_of(seeds(73)) ?? [], [1, 2, 3, 4, 5, 6, 7, 9], sip, micros_here())
+        turn_on(mut a, edge_plan([edge_name(there)], known), micros_here())
+        turn_on(mut b, edge_plan([], known), micros_here())
+        let end = micros_here() + 15 * SEC
+        while micros_here() < end && (a.m.links.is_empty() || b.m.links.is_empty() || owner_of(a.m, b.m.me) is .None || owner_of(b.m, a.m.me) is .None) { serve_one(mut x, fd, mut big); do_all(mut a, mut room); do_all(mut b, mut room) }
+        assert a.m.links.len() == 1 && b.m.links.len() == 1
+        // Small and large, and each as it was sent.
+        for size in [0u64, 5, 1190, 1300, 400000] {
+            let text: Vec<u8> = [(i * 7 % 251).to_u8() for i in 0..size]
+            assert post(mut a, b.m.me, "t", text, Terms { for_us: 30 * SEC }, 0, micros_here()) is .Some(_)
+            let got: Option<Arrived> = .None
+            let end = micros_here() + 20 * SEC
+            while micros_here() < end && got is .None { serve_one(mut x, fd, mut big); do_all(mut a, mut room); do_all(mut b, mut room); if take(mut b, "t", false, micros_here()) is .Got { letter } { got = .Some(letter) } }
+            assert got is .Some(l) && l.payload == text && l.from == a.m.id.key()
+        }
+        // The fast path: in the order in which it went, and with the largest that may go.
+        for i in 0u64..50 { assert dash(mut a, b.m.me, "t", Vec.filled(1 + i * 25, i.to_u8()), 0, micros_here()); serve_one(mut x, fd, mut big) }
+        assert !dash(mut a, b.m.me, "t", Vec.filled(DASH_MOST, 0u8), 0, micros_here())
+        let came: Vec<u8> = []
+        let end = micros_here() + 3 * SEC
+        while micros_here() < end && came.len() < 50 { serve_one(mut x, fd, mut big); do_all(mut b, mut room); while take(mut b, "t", false, micros_here()) is .Got { letter } { assert letter.id == 0 && letter.payload.len() == 1 + letter.payload[0].to_u64() * 25; came.push(letter.payload[0]) } }
+        assert came == [i.to_u8() for i in 0u64..50]
+        // Nothing went straight.
+        assert edge_view(a).straight == 0 && edge_view(b).straight == 0 && edge_view(a).supernode == .Some(7u32)
+        // B starts again, and the link is made anew by itself.
+        turn_off(mut b, micros_here())
+        b = new_state(seeds(73), public_of(seeds(73)) ?? [], [1, 2, 3, 4, 5, 6, 8, 9], sip, micros_here())
+        turn_on(mut b, edge_plan([], known), micros_here())
+        let got = false
+        let end = micros_here() + 30 * SEC
+        let sent: i64 = 0
+        while micros_here() < end && !got {
+            serve_one(mut x, fd, mut big); do_all(mut a, mut room); do_all(mut b, mut room)
+            if micros_here() - sent > SEC { sent = micros_here(); let _ = post(mut a, b.m.me, "t", [9], Terms { for_us: 2 * SEC }, 0, sent) }
+            if take(mut b, "t", false, micros_here()) is .Got { .. } { got = true }
+        }
+        assert got
+        // Without supernodes it is no edge any more, and the other one hears that at once.
+        turn_on(mut a, Settings { quic: .None }, micros_here())
+        assert a.edge.is_empty() && a.m.links.is_empty()
+        for _ in 0..100 { serve_one(mut x, fd, mut big); do_all(mut b, mut room) }
+        assert b.m.links.is_empty()
+        turn_off(mut a, micros_here())
+        turn_off(mut b, micros_here())
+        x.close()
+        Wires.shut(fd)
+    }
+}
+
+test "two nodes that have another way tell each other where they are, and then have a link over the supernode too" {
+    provide { Wires, edge_seal.Crypto, node_program.Udp } {
+        let (fd, sip) = (node_program.Udp.open(0), std.crypto.SipKey.from_bytes([6u8; 16]))
+        let .Some(boss) = edge_seal.identity_of(seeds(74)) else { assert false; return }
+        let x = supernode_net.super_of(boss, 7, sip, node_program.Udp.wall(), micros_here() / 1000)
+        let known = known_here(fd, boss)
+        x.set_known(known)
+        let (big, room): (Vec<u8>, Vec<u8>) = (Vec.filled(node_program.ROOM, 0u8), Vec.filled(512, 0u8))
+        // Between them stands a third node, as on the internet.
+        let (a, b, m) = (new_state(seeds(75), public_of(seeds(75)) ?? [], [1, 2, 3, 4, 5, 6, 7, 8], sip, micros_here()), new_state(seeds(76), public_of(seeds(76)) ?? [], [1, 2, 3, 4, 5, 6, 7, 9], sip, micros_here()), new_state(seeds(77), public_of(seeds(77)) ?? [], [1, 2, 3, 4, 5, 6, 7, 7], sip, micros_here()))
+        turn_on(mut m, Settings { quic: .None }, micros_here())
+        let by = "tcp://127.0.0.1:${m.port}"
+        turn_on(mut a, edge_plan([by.clone()], known), micros_here())
+        turn_on(mut b, edge_plan([by.clone()], known), micros_here())
+        let (end, sent): (i64, i64) = (micros_here() + 30 * SEC, 0)
+        while micros_here() < end && (edge_view(a).links == 0 || edge_view(b).links == 0) {
+            serve_one(mut x, fd, mut big); do_all(mut a, mut room); do_all(mut b, mut room); do_all(mut m, mut room)
+            if micros_here() - sent > SEC { sent = micros_here(); let _ = post(mut a, b.m.me, "t", [1], Terms { for_us: 2 * SEC }, 0, sent) }
+        }
+        assert edge_view(a).links == 1 && edge_view(b).links == 1
+        // The supernode goes. The way of before is still there, and messages arrive.
+        while take(mut b, "t", false, micros_here()) is .Got { .. } {}
+        turn_on(mut a, Settings { peers: ["tcp://127.0.0.1:${m.port}"], quic: .None, topics: ["t"] }, micros_here())
+        let (end, sent, got): (i64, i64, bool) = (micros_here() + 30 * SEC, 0, false)
+        while micros_here() < end && !got {
+            do_all(mut a, mut room); do_all(mut b, mut room); do_all(mut m, mut room); serve_one(mut x, fd, mut big)
+            if micros_here() - sent > SEC { sent = micros_here(); let _ = post(mut a, b.m.me, "t", [2], Terms { for_us: 2 * SEC }, 0, sent) }
+            if take(mut b, "t", false, micros_here()) is .Got { letter } { if letter.payload == [2u8] { got = true } }
+        }
+        assert got
+        turn_off(mut a, micros_here()); turn_off(mut b, micros_here()); turn_off(mut m, micros_here())
+        x.close()
+        Wires.shut(fd)
+    }
+}

@@ -14,8 +14,9 @@ priv const ACK: u16 = 0x0100
 /// Four bytes say that it is a message, twelve which one and what of it.
 priv const HEAD_BYTES: u64 = 16
 /// So much of a message goes into its first packet, less its topic.
-priv const INLINE_MOST: u64 = PACKET_MOST - 12 - 9
-priv const CHUNK_BYTES: u64 = 1300
+// Over a supernode a packet has two seals. With these sizes it still fits in 1492 bytes, whatever way it takes.
+priv const INLINE_MOST: u64 = 1200
+priv const CHUNK_BYTES: u64 = 1200
 priv const CHUNK_LEAST: u64 = 250
 priv const FIRST_WAIT: i64 = 250000
 priv const LEAST_WAIT: i64 = 50000
@@ -33,6 +34,9 @@ priv const READY_MOST: u64 = 10000
 priv const READY_BYTES: u64 = 268435456
 /// A topic is taken while somebody asks for it.
 priv const TOPIC_FOR: i64 = 60 * SEC
+/// The topic and the bytes of one on the fast path, and how many wait to be read.
+pub const DASH_MOST: u64 = 1240
+priv const DASH_KEPT: u64 = 2000
 
 @derive(std.Copy, std.Eq, std.Hash) pub struct LetterKey { pub id: u64, pub who: Address, pub reply: bool = false }
 impl std.SipHash for LetterKey { fn sip_hash(x: LetterKey, key: std.crypto.SipKey) -> u64 { four(x.id, x.who.hi, x.who.lo, if x.reply { 1 } else { 0 }, key) } }
@@ -362,6 +366,21 @@ priv fn on_chunk(mut m: Mesh, mut c: Letters, k: LetterKey, flags: u16, body: [u
         deliver(mut m, mut c, k, topic, std.mem.take(mut x.data), now)
     } else { c.coming.insert(k, move x) }
     echo(mut m, mut c, k, flags, body[0..24], now)
+}
+
+/// What was sent on the fast path. When nobody reads it in time the oldest goes: it is the one that matters least.
+priv fn on_dash(m: Mesh, mut c: Letters, src: Address, p: [u8], now: i64) {
+    if p.len == 0 || p.len < 1 + p[0].to_u64() { return () }
+    let from = 1 + p[0].to_u64()
+    if !is_wanted(c, p[1..from], now) { c.count.refused += 1; return () }
+    let .Some(name) = (try std.text.from_utf8(p[1..from].to_vec())).ok() else { return () }
+    let .Some(k) = owner_of(m, src) else { return () }
+    let all = c.ready.remove(name) ?? []
+    if all.len() >= DASH_KEPT || c.ready_bytes > READY_BYTES { if all.try_remove(0) is .Some(old) { c.ready_bytes -= old.payload.len(); c.count.lost += 1 } }
+    c.ready_bytes += p.len - from
+    all.push(Arrived { id: 0, from: k, ip: src, topic: name.clone(), payload: p[from..p.len].to_vec(), at: now })
+    c.came.push(name.clone())
+    let _ = c.ready.insert(name, move all)
 }
 
 /// A packet of a message, opened.

@@ -13,42 +13,7 @@ priv const PEERS_SHOWN: u64 = 1000
 /// The whole network: 600::/7.
 priv const NET: edge_seal.Address = edge_seal.Address { hi: 0x0600000000000000 }
 
-/// Over UDP or over TCP. With `auto` it begins with UDP, and takes the other one when no supernode has it for so long.
-priv const TRY_FOR: i64 = 3000
-/// Over TCP it asks whether UDP works by now: soon at first, then each time after twice as long, up to `most`.
-priv const LOOK_FIRST: i64 = 5000
-priv const LOOK_MOST: i64 = 60000
-/// UDP that held for so long is good again.
-priv const HOLDS: i64 = 10000
-/// UDP answered and did not last: then it waits `most` at once, and that doubles each time, up to an hour.
-priv const LOOK_SELDOM: i64 = 3600000
-@derive(std.Copy) pub struct Way { pub tcp: bool = false, good: i64 = 0, since: i64 = 0, looked: i64 = 0, every: i64 = LOOK_FIRST, most: i64 = LOOK_MOST, came_back: bool = false }
-/// Whether it is another way from now on. `answered`: a supernode said something over UDP, while TCP is used.
-pub fn Way.next(mut w: Way, use: edge.TcpUse, attached: bool, answered: bool, now: i64) -> bool {
-    let was = w.tcp
-    if attached { w.good = now }
-    match use {
-        .Always => { w.tcp = true },
-        .Never => { w.tcp = false },
-        .Auto => {
-            if w.tcp && attached && answered { w.tcp = false; w.came_back = true }
-            else if now - w.good >= TRY_FOR {
-                if w.came_back && !w.tcp { w.every = w.most; w.most = std.num.min(w.most * 2, LOOK_SELDOM) } else { w.every = LOOK_FIRST }
-                w.came_back = false
-                w.tcp = !w.tcp
-            } else if !w.tcp && attached && now - w.since >= HOLDS { w.most = LOOK_MOST; w.came_back = false }
-        },
-    }
-    if w.tcp != was { w.good = now; w.since = now; w.looked = now }
-    w.tcp != was
-}
-/// Whether it is time to ask over UDP.
-pub fn Way.looks(mut w: Way, now: i64) -> bool {
-    if !w.tcp || now - w.looked < w.every { return false }
-    w.looked = now
-    w.every = std.num.min(w.every * 2, w.most)
-    true
-}
+priv fn tcp_of(t: Option<edge.TcpUse>) -> node_program.TcpUse { match t ?? .Auto { .Auto => .Auto, .Always => .Always, .Never => .Never } }
 
 /// Runs until the task is cancelled. Each change that needs other sockets ends one round of it.
 priv fn turn(me: edge_seal.Identity, board: std.sync.Mutex<Board>) needs { edge_seal.Crypto, node_program.Udp, mycelium_node.Wires, std.sys.Clock } {
@@ -107,7 +72,7 @@ priv fn round(me: edge_seal.Identity, first: edge.Settings, version: u64, board:
     let (room, tokens, one): (Vec<u8>, Vec<u8>, Vec<u8>) = (Vec.filled(node_program.ROOM, 0u8), Vec.filled(64, 0u8), Vec.filled(2048, 0u8))
     let (ticked, shown, tried): (i64, i64, i64) = (-1000, -1000, -10000)
     let start = node_program.Udp.us() / 1000
-    let way = Way { tcp: (first.tcp ?? .Auto) == .Always, good: start, since: start }
+    let way = node_program.way_from(tcp_of(first.tcp), start)
     let (known, listed, bridge, other): (Vec<supernode_net.Known>, Vec<edge.Supernode>, i64, bool) = ([], [], 0, true)
     defer node_program.Udp.tcp_close(bridge)
     while !std.tasks.scope_cancelled() {
@@ -116,7 +81,7 @@ priv fn round(me: edge_seal.Identity, first: edge.Settings, version: u64, board:
             let p = plan(s) catch { _ => Plan { known: [], only: .Some(Set.new()) } }
             e.only = p.only
             // Who may come in is no reason to go to the supernodes again.
-            if !is_same_list(listed, s.supernodes) { listed = s.supernodes.clone(); known = p.known; other = true; way.good = node_program.Udp.us() / 1000 }
+            if !is_same_list(listed, s.supernodes) { listed = s.supernodes.clone(); known = p.known; other = true; way.again(node_program.Udp.us() / 1000) }
         }
         if other {
             other = false
@@ -168,7 +133,7 @@ priv fn round(me: edge_seal.Identity, first: edge.Settings, version: u64, board:
             ticked = e.now
             e.tick()
             if !known.is_empty() {
-                other = way.next(s.tcp ?? .Auto, e.is_attached(), e.answered_there, e.now)
+                other = way.next(tcp_of(s.tcp), e.is_attached(), e.answered_there, e.now)
                 if !other && (s.tcp ?? .Auto) == .Auto && way.looks(e.now) { e.try_there([k.at for k in known.slice(0, std.num.min(known.len(), 64))]) }
             }
         }

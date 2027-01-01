@@ -16,7 +16,7 @@ pub fn first_settings() -> network.Settings { network.Settings { on: true, port:
 
 /// The settings as the node takes them, or what is wrong with them.
 pub fn plan(s: network.Settings) -> Option<mycelium_node.Settings> fails { rpcbin.Fault } {
-    for p in s.peers { if mycelium_node.endpoint(p) is .None { fail wrong("peers: `$p` is not like tcp://1.2.3.4:9651 or quic://1.2.3.4:9651") } }
+    for p in s.peers { if mycelium_node.endpoint(p) is .None && mycelium_node.edge_in(p) is .None { fail wrong("peers: `$p` is not like tcp://1.2.3.4:9651, quic://1.2.3.4:9651 or edge://600:1::2") } }
     for t in s.topics { if t.is_empty() || t.len() > 255 { fail wrong("topics: a topic has 1 to 255 bytes") } }
     let net: Option<mycelium_node.Subnet> = .None
     if !s.net.is_empty() { net = mycelium_node.subnet_in(s.net); if net is .None { fail wrong("net: `${s.net}` is not a net in 400::/7, such as 400::/7 itself") } }
@@ -24,7 +24,7 @@ pub fn plan(s: network.Settings) -> Option<mycelium_node.Settings> fails { rpcbi
     if !s.on { return .None }
     let topics = s.topics.clone()
     topics.push(PING.clone())
-    .Some(mycelium_node.Settings { port: s.port, peers: s.peers.clone(), discovery: s.discovery, fixed: s.port != 0, topics, tun: if s.interface.is_empty() { .None } else { .Some(mycelium_node.Tun { name: s.interface.clone(), net }) } })
+    .Some(mycelium_node.Settings { port: s.port, peers: s.peers.clone(), discovery: s.discovery, fixed: s.port != 0, topics, supernodes: if s.supernodes ?? true { mycelium_node.our_supernodes() } else { [] }, tun: if s.interface.is_empty() { .None } else { .Some(mycelium_node.Tun { name: s.interface.clone(), net }) } })
 }
 pub fn is_interface(name: str) -> bool {
     if name.len() > NAME_MOST { return false }

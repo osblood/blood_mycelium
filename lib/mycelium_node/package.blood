@@ -67,4 +67,11 @@ Package {
         }
         macos: Link { include_dirs: ["openssl/include"], lib_dirs: ["openssl/lib"] }
     }
+    deps: [
+        // The new network: this node is an edge of it too.
+        Dep { name: "edge_seal", source: .Path { path: "../edge_seal" }, allow_ffi: true },
+        Dep { name: "supernode_net", source: .Path { path: "../supernode_net" }, allow_ffi: true },
+        Dep { name: "fast_relay", source: .Path { path: "../fast_relay" }, allow_ffi: true },
+        Dep { name: "node_program", source: .Path { path: "../node_program" }, allow_ffi: true },
+    ]
 }

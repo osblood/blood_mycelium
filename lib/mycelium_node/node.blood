@@ -46,10 +46,13 @@ pub shareable service Node {
     fn ways() -> Ways
     fn traffic() -> Traffic
     fn interface() -> Interface
+    /// How it is in the new network, over supernodes.
+    fn edge() -> EdgeView
     // For the functions of this file.
     fn poller() -> i32
     fn turn(events: Vec<u64>) -> i64
     fn post(who: Address, topic: str, payload: Vec<u8>, t: Terms) -> Option<(u64, u64)>
+    fn dash(who: Address, topic: str, payload: Vec<u8>) -> bool
     fn hang(bell: u64, ns: u64) -> bool
     fn finish(bell: u64) -> Option<Vec<u8>>
     fn answer(id: u64, who: Address, payload: Vec<u8>) -> bool
@@ -68,7 +71,7 @@ priv fn micros() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1000).t
 priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000000 }
 priv fn ring_all(mut a: State, bells: Vec<std.sync.Semaphore>) needs { Wires } { for b in rings(mut a) { if b < BELLS { bells[b].release(1) } else { Wires.ring((b - SOCKET_BELL).to_i32()) } } }
 
-pub layer Node.Live(state: std.sync.Mutex<State>, bells: Vec<std.sync.Semaphore>): Node needs { Wires, std.sys.Clock } {
+pub layer Node.Live(state: std.sync.Mutex<State>, bells: Vec<std.sync.Semaphore>): Node needs { Wires, edge_seal.Crypto, node_program.Udp, std.sys.Clock } {
     fn become(seed: Vec<u8>) -> bool {
         // A new number for each start: what was said of the one before does not hold this one back.
         let (public, run, sip) = (public_of(seed), random(8), random(16))
@@ -91,6 +94,8 @@ pub layer Node.Live(state: std.sync.Mutex<State>, bells: Vec<std.sync.Semaphore>
     fn ways() -> Ways { let now = micros(); state.with { mut a => ways_of(a, now) } }
     fn traffic() -> Traffic { state.with { mut a => traffic_of(a) } }
     fn interface() -> Interface { state.with { mut a => interface_of(a) } }
+    fn edge() -> EdgeView { state.with { mut a => edge_view(a) } }
+    fn dash(who: Address, topic: str, payload: Vec<u8>) -> bool { let (now, wall) = (micros(), seconds()); state.with { mut a => let r = dash(mut a, who, topic, payload, wall, now); ring_all(mut a, bells); r } }
     fn poller() -> i32 { state.with { mut a => a.poll } }
     fn turn(events: Vec<u64>) -> i64 { let (now, wall) = (micros(), seconds()); state.with { mut a => let ms = turn(mut a, events, wall, now); ring_all(mut a, bells); ms } }
     fn post(who: Address, topic: str, payload: Vec<u8>, t: Terms) -> Option<(u64, u64)> { let (now, wall) = (micros(), seconds()); state.with { mut a => let r = post(mut a, who, topic, payload, t, wall, now); ring_all(mut a, bells); r } }
@@ -146,6 +151,13 @@ pub fn ask(to: str, topic: str, payload: [u8], wait_secs: u64) -> Vec<u8> needs 
 }
 /// Sends a message for which no answer is awaited, and tries that for so long. Gives its number.
 pub fn tell_far(to: str, topic: str, payload: [u8], for_secs: u64) -> u64 needs { Node } fails { Lost } { hand_over(to, topic, payload, Terms { for_us: us(for_secs) })?.0 }
+/// Sends something once, on the fast path: for sound, pictures, and whatever is old a moment later. It can get lost, and nobody is told.
+pub fn dash_to(to: str, topic: str, payload: [u8]) needs { Node } fails { Lost } {
+    let who = address_to(to)?
+    if topic.len() + payload.len > DASH_MOST { fail .TooLarge }
+    if Node.who() is .Some(me) { if me.home.has(who) { fail .Ourselves } }
+    if !Node.dash(who, topic, payload.to_vec()) { fail .Off }
+}
 /// Sends a message that can be asked for later: its number, and the answer when one was awaited and came.
 pub fn send_tracked(to: str, topic: str, payload: [u8], for_secs: u64, wait_secs: u64) -> (u64, Option<Vec<u8>>) needs { Node, std.sys.Clock } fails { Lost } {
     let (id, bell) = hand_over(to, topic, payload, Terms { for_us: us(std.num.max(for_secs, wait_secs)), wait: us(wait_secs), track: true })?

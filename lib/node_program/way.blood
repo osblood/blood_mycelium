@@ -1,0 +1,45 @@
+/// How the supernodes are reached: over UDP, or over TCP where UDP does not get through. For every program with an edge in it.
+namespace node_program
+
+@derive(std.Copy, std.Eq) pub enum TcpUse { Auto, Always, Never }
+
+/// Over UDP or over TCP. With `auto` it begins with UDP, and takes the other one when no supernode has it for so long.
+priv const TRY_FOR: i64 = 3000
+/// Over TCP it asks whether UDP works by now: soon at first, then each time after twice as long, up to `most`.
+priv const LOOK_FIRST: i64 = 5000
+priv const LOOK_MOST: i64 = 60000
+/// UDP that held for so long is good again.
+priv const HOLDS: i64 = 10000
+/// UDP answered and did not last: then it waits `most` at once, and that doubles each time, up to an hour.
+priv const LOOK_SELDOM: i64 = 3600000
+@derive(std.Copy) pub struct Way { pub tcp: bool = false, good: i64 = 0, since: i64 = 0, looked: i64 = 0, every: i64 = LOOK_FIRST, most: i64 = LOOK_MOST, came_back: bool = false }
+/// Whether it is another way from now on. `answered`: a supernode said something over UDP, while TCP is used.
+pub fn Way.next(mut w: Way, use: TcpUse, attached: bool, answered: bool, now: i64) -> bool {
+    let was = w.tcp
+    if attached { w.good = now }
+    match use {
+        .Always => { w.tcp = true },
+        .Never => { w.tcp = false },
+        .Auto => {
+            if w.tcp && attached && answered { w.tcp = false; w.came_back = true }
+            else if now - w.good >= TRY_FOR {
+                if w.came_back && !w.tcp { w.every = w.most; w.most = std.num.min(w.most * 2, LOOK_SELDOM) } else { w.every = LOOK_FIRST }
+                w.came_back = false
+                w.tcp = !w.tcp
+            } else if !w.tcp && attached && now - w.since >= HOLDS { w.most = LOOK_MOST; w.came_back = false }
+        },
+    }
+    if w.tcp != was { w.good = now; w.since = now; w.looked = now }
+    w.tcp != was
+}
+/// Whether it is time to ask over UDP.
+pub fn Way.looks(mut w: Way, now: i64) -> bool {
+    if !w.tcp || now - w.looked < w.every { return false }
+    w.looked = now
+    w.every = std.num.min(w.every * 2, w.most)
+    true
+}
+/// At the beginning.
+pub fn way_from(use: TcpUse, now: i64) -> Way { Way { tcp: use == .Always, good: now, since: now } }
+/// There are other supernodes: they get their time too.
+pub fn Way.again(mut w: Way, now: i64) { w.good = now }
