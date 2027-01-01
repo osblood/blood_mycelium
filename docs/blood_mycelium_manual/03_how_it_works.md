@@ -7,7 +7,7 @@
 <!-- mdbooklet:image width="100%" align="center" caption="From an app on machine A to an app on machine B" -->
 ![The way of a packet](svg/02_path.svg)
 
-1. Your app sends to an address that begins with `600:`. Linux gives that to the interface, and so to the edge.
+1. Your app sends to an address that begins with 6 or 7, such as `6c4:a1b2:...`. Linux gives that to the interface, and so to the edge.
 2. The edge cuts it into packets of at most 1,360 bytes, and seals each one for B.
 3. Is B on the same network, then it goes straight. Else it goes to the supernode.
 4. The supernode looks where B is. Is B with another supernode, then it goes there first.

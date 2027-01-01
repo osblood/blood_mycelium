@@ -38,7 +38,7 @@ These are the words of this book:
 |---|---|
 | **edge** | the app `hmycelium_edge`, on each machine that is in the network |
 | **supernode** | the app `hmycelium_supernode`, on a few machines that all others can reach. It passes sealed packets on |
-| **address** | where an edge is reached, such as `600:a1b2:...`. It is made from the keys of that edge, and never changes |
+| **address** | where an edge is reached, such as `6c4:a1b2:...`. It begins with 6 or 7 (the range is `600::/7`), is made from the keys of that edge, and never changes |
 | **key** | the secret of an edge. It never leaves the machine |
 | **interface** | what your apps see: a network card that is not a real one, such as `sn0` |
 | **the list** | which supernodes there are, and their keys. All machines have the same one |
