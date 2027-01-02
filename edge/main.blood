@@ -34,6 +34,7 @@ priv layer App(owner: Vec<u8>): rpcbin.Handler needs { Desk } {
         provide { rpcbin.Caller.Is(who), hmycelium_edge.edge.EdgeApi.Live } { rpc_dispatch(index, who, params)? }
     }
     fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } { rpcbin.no_stream()? }
+    fn rest() -> rpcbin.Resting { rpcbin.Resting { stay_up: "others come in through this network" } }
     fn own_session(session: Vec<u8>) -> Option<rpcbin.SessionInfo> fails { rpcbin.Fault } { if node_program.is_same(session, owner) { .Some(rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: session.clone() }, box: true, ends_at: rpcbin.Time { secs: 253402300799 } }) } else { .None } }
     fn may_wait(index: u64) -> bool { // Changes wait for the loop, and a ping for another machine.
         index >= 2 && index <= 5 || index == 10 }

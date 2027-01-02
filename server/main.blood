@@ -46,6 +46,7 @@ priv layer App(methods: Vec<rpcbin.Method>, owner: Vec<u8>): rpcbin.Handler need
         provide { rpcbin.Caller.Is(who), hmycelium.network.NetworkApi.Live } { rpc_dispatch(index, who, params)? }
     }
     fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } { rpcbin.no_stream()? }
+    fn rest() -> rpcbin.Resting { rpcbin.Resting { stay_up: "others come in through this network" } }
     fn own_session(session: Vec<u8>) -> Option<rpcbin.SessionInfo> fails { rpcbin.Fault } { if is_same(session, owner) { .Some(rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: session.clone() }, box: true, ends_at: rpcbin.Time { secs: 253402300799 } }) } else { .None } }
     fn may_wait(index: u64) -> bool { for s in SLOW { if methods[index].full.ends_with(".$s") { return true } }; false }
 }
