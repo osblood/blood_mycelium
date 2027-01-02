@@ -46,6 +46,11 @@ gen-check-supernodes: libs
 	@$(EDGE) gen-check && $(SUPERNODE) gen-check
 supernodes: gen ## Build both, and the measuring program `trial`: target/hmycelium_edge, target/hmycelium_supernode. Also: make edge-run, supernode-run, edge-status, ...
 	@$(EDGE) release && $(SUPERNODE) release && $(BLOOD) build trial.main -o target/trial
+# What the build machines make beside hmycelium, so that `hproc update` finds these two as well. They need the tun of Linux.
+ifeq ($(NAME)-$(shell uname),hmycelium-Linux)
+app: gen ## Only the two services, for the build machines
+	@$(EDGE) release && $(SUPERNODE) release
+endif
 test-supernodes: supernodes ## Both as real services, in networks of their own on this machine, and both relays side by side: two minutes. Needs sudo
 	@integration_test/relay_same.sh
 	@integration_test/supernodes.py
